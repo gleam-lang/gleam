@@ -164,6 +164,9 @@
 
   ([Surya Rose](https://github.com/GearsDatapacks))
 
+- Added support for installing Git dependencies via `gleam add`.
+  ([Hari Mohan](https://github.com/seafoamteal))
+
 ### Language server
 
 - The language server will now offer "Discard unused variable" on each of
