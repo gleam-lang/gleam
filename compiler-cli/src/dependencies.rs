@@ -1719,7 +1719,7 @@ fn verified_releases(
         .collect()
 }
 
-struct HttpPackageFetcher {
+pub struct HttpPackageFetcher {
     runtime_cache: RefCell<HashMap<String, Rc<hexpm::Package>>>,
     runtime: tokio::runtime::Handle,
     http: HttpClient,
