@@ -105,8 +105,6 @@ use gleam_core::{
 };
 use std::collections::HashMap;
 
-use crate::add::PackagesToAdd;
-
 #[derive(Args, Debug, Clone)]
 pub struct UpdateOptions {
     /// (optional) Names of the packages to update.
@@ -716,18 +714,10 @@ impl Command {
                 let paths = find_project_paths(directory)?;
 
                 if let Some(packages) = packages {
-                    add::command(&paths, PackagesToAdd::Hex(packages), dev).map(|()| 0)
+                    add::hex_dependencies(&paths, packages, dev).map(|()| 0)
                 } else if let Some(git_uri) = git_uri {
-                    add::command(
-                        &paths,
-                        PackagesToAdd::Git {
-                            repository: git_uri,
-                            ref_: git_ref,
-                            path: path.map(Utf8PathBuf::from),
-                        },
-                        dev,
-                    )
-                    .map(|()| 0)
+                    add::git_dependency(&paths, git_uri, git_ref, path.map(Utf8PathBuf::from), dev)
+                        .map(|()| 0)
                 } else {
                     unreachable!("Exactly one of PACKAGES and --git must be provided")
                 }
