@@ -6,7 +6,7 @@ expression: "./cases/javascript_d_ts"
 <.cache binary>
 
 //// javascript_d_ts/_gleam_artefacts/hello.cache_meta
-<35 byte binary>
+<44 byte binary>
 
 //// javascript_d_ts/gleam.d.mts
 export * from "../prelude.mjs";
