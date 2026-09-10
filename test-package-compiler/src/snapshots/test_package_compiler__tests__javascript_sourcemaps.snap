@@ -6,7 +6,7 @@ expression: "./cases/javascript_sourcemaps"
 <.cache binary>
 
 //// javascript_sourcemaps/_gleam_artefacts/hello.cache_meta
-<35 byte binary>
+<44 byte binary>
 
 //// javascript_sourcemaps/gleam.mjs
 export * from "../prelude.mjs";
