@@ -9,7 +9,7 @@ expression: "./cases/erlang_app_generation"
 <.cache binary>
 
 //// erlang_app_generation/_gleam_artefacts/main.cache_meta
-<29 byte binary>
+<38 byte binary>
 
 //// erlang_app_generation/ebin/main.beam
 <0 byte binary>
