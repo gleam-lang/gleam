@@ -70,5 +70,6 @@ xxhash-rust.workspace = true
 reqwest.workspace = true
 
 [dev-dependencies]
+erlang-consult = { path = "../erlang-consult" }
 pretty_assertions.workspace = true
 insta.workspace = true
