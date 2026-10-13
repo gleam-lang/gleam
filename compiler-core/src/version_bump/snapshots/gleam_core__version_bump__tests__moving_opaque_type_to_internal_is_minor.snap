@@ -1,9 +1,0 @@
----
-source: compiler-core/src/version_bump/tests.rs
-expression: bump
----
--- MINOR
-
-== the_module ==
-- pub type Wibble
-+ pub type Wibble = Wobble

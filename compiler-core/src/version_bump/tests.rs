@@ -13,7 +13,7 @@ use crate::{
     warning::{TypeWarningEmitter, VectorWarningEmitterIO, WarningEmitter},
 };
 use camino::Utf8PathBuf;
-use ecow::{EcoString, eco_format};
+use ecow::EcoString;
 use src_span::LineNumbers;
 use std::{
     collections::{HashMap, HashSet},
@@ -25,6 +25,28 @@ fn get_bump(old: &str, new: &str) -> EcoString {
 }
 
 fn get_bumps(old_modules: Vec<(&str, &str)>, new_modules: Vec<(&str, &str)>) -> EcoString {
+    let mut output = EcoString::new();
+
+    output.push_str("-- BEFORE\n");
+
+    for (name, src) in old_modules.iter() {
+        output.push_str("---- ");
+        output.push_str(name);
+        output.push_str("\n");
+        output.push_str(src);
+        output.push_str("\n\n");
+    }
+
+    output.push_str("-- AFTER\n");
+
+    for (name, src) in new_modules.iter() {
+        output.push_str("---- ");
+        output.push_str(name);
+        output.push_str("\n");
+        output.push_str(src);
+        output.push_str("\n\n");
+    }
+
     let old_modules = compile_modules(old_modules)
         .into_iter()
         .filter(|(_, module)| !module.is_internal)
@@ -41,16 +63,18 @@ fn get_bumps(old_modules: Vec<(&str, &str)>, new_modules: Vec<(&str, &str)>) -> 
     };
 
     match detect_changes(&package_interface, &new_modules) {
-        VersionChanges::Major(changes) => eco_format!(
-            "-- MAJOR\n\n{}",
-            show_diffs(changes, &package_interface, &new_modules),
-        ),
-        VersionChanges::Minor(changes) => eco_format!(
-            "-- MINOR\n\n{}",
-            show_diffs(changes, &package_interface, &new_modules),
-        ),
-        VersionChanges::Patch => "-- PATCH".into(),
+        VersionChanges::Major(changes) => {
+            output.push_str("-- MAJOR\n\n");
+            output.push_str(&show_diffs(changes, &package_interface, &new_modules))
+        }
+        VersionChanges::Minor(changes) => {
+            output.push_str("-- MINOR\n\n");
+            output.push_str(&show_diffs(changes, &package_interface, &new_modules))
+        }
+        VersionChanges::Patch => output.push_str("-- PATCH"),
     }
+
+    output
 }
 
 fn compile_modules(
@@ -700,7 +724,7 @@ pub fn make_wibble(value: a) -> OldType(a, b) { Wibble(value) }"
 }
 
 #[test]
-fn swapping_custom_type_with_alias_is_minor() {
+fn swapping_custom_type_with_alias_is_patch() {
     assert_bump!(
         "
 pub type Custom {
@@ -1468,7 +1492,7 @@ pub type Wibble = Wobble
 }
 
 #[test]
-fn moving_opaque_type_to_internal_is_minor() {
+fn moving_opaque_type_to_internal_is_patch() {
     assert_bump!(
         "pub opaque type Wibble { Wibble Wobble }",
         "
@@ -1523,7 +1547,7 @@ pub type Wibble = wobble.Wibble"
 }
 
 #[test]
-fn moving_type_without_constructors_to_internal_module_is_minor() {
+fn moving_type_without_constructors_to_internal_module_is_patch() {
     assert_bump!(
         ("wibble", "pub type Wibble");
         ("thepackage/internal", "pub type Wibble"),
@@ -1537,7 +1561,7 @@ pub type Wibble = internal.Wibble"
 }
 
 #[test]
-fn moving_opaque_type_to_internal_module_is_minor() {
+fn moving_opaque_type_to_internal_module_is_patch() {
     assert_bump!(
         ("wibble", "pub opaque type Wibble { Wibble Wobble }");
         ("thepackage/internal", "pub type Wibble { Wibble Wobble }"),
