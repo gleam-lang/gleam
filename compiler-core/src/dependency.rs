@@ -128,7 +128,6 @@ where
             retirement_status: None,
             requirements,
             security_advisories: vec![],
-            meta: (),
         }],
     };
 
@@ -322,6 +321,12 @@ but it is locked to {locked_version}, which is incompatible.",
 
 pub trait PackageFetcher {
     fn get_package(&self, package: &str) -> Result<Rc<hexpm::Package>, Error>;
+}
+
+impl<T: PackageFetcher> PackageFetcher for &T {
+    fn get_package(&self, package: &str) -> Result<Rc<hexpm::Package>, Error> {
+        (*self).get_package(package)
+    }
 }
 
 #[derive(Debug)]

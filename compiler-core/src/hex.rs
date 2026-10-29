@@ -1,19 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021 The Gleam contributors
 
+#[cfg(test)]
+mod tests;
+
+use std::io::Read;
+
 use camino::Utf8Path;
 use clap::ValueEnum;
 use debug_ignore::DebugIgnore;
+use ecow::EcoString;
+use erlang_consult::Term;
 use flate2::read::GzDecoder;
 use futures::future;
 use hexpm::{ApiError, WriteActionCredentials, version::Version};
+use itertools::Itertools;
 use strum::{EnumString, VariantNames};
 use tar::Archive;
 
 use crate::{
-    Error, Result,
-    io::{FileSystemReader, FileSystemWriter, HttpClient, TarUnpacker},
-    manifest::{ManifestPackage, ManifestPackageSource},
+    Error, Result, config,
+    io::{FileSystemReader, FileSystemWriter, HttpClient, TarUnpacker, WrappedReader},
+    manifest::{Base16Checksum, ManifestPackage, ManifestPackageSource},
     paths::{self, ProjectPaths},
 };
 
@@ -222,13 +230,7 @@ impl Downloader {
         &self,
         package: &ManifestPackage,
     ) -> Result<bool, Error> {
-        let outer_checksum = match &package.source {
-            ManifestPackageSource::Hex { outer_checksum } => outer_checksum,
-            ManifestPackageSource::Git { .. } | ManifestPackageSource::Local { .. } => {
-                panic!("Attempt to download non-hex package from hex")
-            }
-        };
-
+        let outer_checksum = hex_outer_checksum(package);
         let tarball_path = paths::global_package_cache_package_tarball(outer_checksum);
         if self.fs_reader.is_file(&tarball_path) {
             tracing::info!(
@@ -239,7 +241,7 @@ impl Downloader {
             return Ok(false);
         }
         tracing::info!(
-            package = &package.name.as_str(),
+            package = package.name.as_str(),
             version = %package.version,
             "downloading_package_to_cache"
         );
@@ -274,13 +276,7 @@ impl Downloader {
     pub fn extract_package_from_cache(&self, package: &ManifestPackage) -> Result<bool> {
         let contents_path = Utf8Path::new("contents.tar.gz");
         let destination = self.paths.build_packages_package(&package.name);
-
-        let outer_checksum = match &package.source {
-            ManifestPackageSource::Hex { outer_checksum } => outer_checksum,
-            ManifestPackageSource::Git { .. } | ManifestPackageSource::Local { .. } => {
-                panic!("Attempt to download non-hex package from hex")
-            }
-        };
+        let outer_checksum = hex_outer_checksum(package);
 
         // If the directory already exists then there's nothing for us to do
         if self.fs_reader.is_directory(&destination) {
@@ -297,31 +293,77 @@ impl Downloader {
         let mut archive = Archive::new(reader);
 
         // Find the source code from within the outer tarball
-        for entry in self.untar.entries(&mut archive)? {
-            let file = entry.map_err(Error::expand_tar)?;
+        let Some(file) = self.find_tar_entry(&mut archive, contents_path)? else {
+            return Err(Error::ExpandTar {
+                error: "Unable to locate Hex package contents.tar.gz".into(),
+            });
+        };
 
-            let path = file.header().path().map_err(Error::expand_tar)?;
-            if path.as_ref() == contents_path {
-                // Expand this inner source code and write to the file system
-                let archive = Archive::new(GzDecoder::new(file));
-                let result = self.untar.unpack(&destination, archive);
+        // Expand this inner source code and write to the file system
+        let archive = Archive::new(GzDecoder::new(file));
+        let result = self.untar.unpack(&destination, archive);
 
-                // If we failed to expand the tarball remove any source code
-                // that was partially written so that we don't mistakenly think
-                // the operation succeeded next time we run.
-                return match result {
-                    Ok(()) => Ok(true),
-                    Err(err) => {
-                        self.fs_writer.delete_directory(&destination)?;
-                        Err(err)
-                    }
-                };
+        // If we failed to expand the tarball remove any source code
+        // that was partially written so that we don't mistakenly think
+        // the operation succeeded next time we run.
+        match result {
+            Ok(()) => Ok(true),
+            Err(err) => {
+                self.fs_writer.delete_directory(&destination)?;
+                Err(err)
             }
         }
+    }
 
-        Err(Error::ExpandTar {
-            error: "Unable to locate Hex package contents.tar.gz".into(),
-        })
+    /// Read the release's OTP application name and build tools from the
+    /// metadata.config in its tarball, downloading it to the cache first if
+    /// needed.
+    pub async fn read_release_meta(&self, package: &ManifestPackage) -> Result<ReleaseMeta> {
+        let _ = self.ensure_package_downloaded(package).await?;
+
+        let outer_checksum = hex_outer_checksum(package);
+        let tarball = paths::global_package_cache_package_tarball(outer_checksum);
+        let reader = self.fs_reader.reader(&tarball)?;
+        let mut archive = Archive::new(reader);
+
+        self.read_metadata_config(&mut archive)
+            .and_then(|config| release_meta_from_config(&config))
+            .map_err(|error| Error::ReadPackageMetadata {
+                package: package.name.clone(),
+                version: package.version.clone(),
+                error: error.to_string(),
+            })
+    }
+
+    fn read_metadata_config(
+        &self,
+        archive: &mut Archive<WrappedReader>,
+    ) -> Result<Vec<u8>, ReleaseMetaError> {
+        let Some(mut file) = self
+            .find_tar_entry(archive, Utf8Path::new("metadata.config"))
+            .map_err(|error| ReleaseMetaError::Tar(error.summarise().into()))?
+        else {
+            return Err(ReleaseMetaError::MissingMetadata);
+        };
+
+        let mut config = Vec::new();
+        let _ = file.read_to_end(&mut config)?;
+        Ok(config)
+    }
+
+    fn find_tar_entry<'a>(
+        &self,
+        archive: &'a mut Archive<WrappedReader>,
+        target: &Utf8Path,
+    ) -> Result<Option<tar::Entry<'a, WrappedReader>>> {
+        for entry in self.untar.entries(archive)? {
+            let file = entry.map_err(Error::expand_tar)?;
+            let path = file.header().path().map_err(Error::expand_tar)?;
+            if path.as_ref() == target {
+                return Ok(Some(file));
+            }
+        }
+        Ok(None)
     }
 
     pub async fn download_hex_packages<'a, Packages: Iterator<Item = &'a ManifestPackage>>(
@@ -344,6 +386,15 @@ impl Downloader {
     }
 }
 
+fn hex_outer_checksum(package: &ManifestPackage) -> &Base16Checksum {
+    match &package.source {
+        ManifestPackageSource::Hex { outer_checksum } => outer_checksum,
+        ManifestPackageSource::Git { .. } | ManifestPackageSource::Local { .. } => {
+            panic!("Attempt to download non-hex package from hex")
+        }
+    }
+}
+
 pub async fn publish_documentation<Http: HttpClient>(
     name: &str,
     version: &Version,
@@ -360,94 +411,115 @@ pub async fn publish_documentation<Http: HttpClient>(
     hexpm::api_publish_docs_response(response).map_err(Error::hex)
 }
 
-pub async fn get_package_release<Http: HttpClient>(
-    name: &str,
-    version: &Version,
-    credentials: Option<&hexpm::Credentials>,
-    config: &hexpm::Config,
-    http: &Http,
-) -> Result<hexpm::Release<hexpm::ReleaseMeta>> {
-    let version = version.to_string();
-    tracing::info!(
-        name = name,
-        version = version.as_str(),
-        "looking_up_package_release"
-    );
-    let request = hexpm::api_get_package_release_request(name, &version, credentials, config);
-    let response = http.send(request).await?;
-    hexpm::api_get_package_release_response(response).map_err(Error::hex)
+/// Build metadata read from a Hex package tarball's metadata.config
+#[derive(Debug, PartialEq, Eq)]
+pub struct ReleaseMeta {
+    pub app: EcoString,
+    pub build_tools: Vec<EcoString>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Mutex;
+const BUILD_TOOL_FILES: [(&str, &str); 3] = [
+    ("mix.exs", "mix"),
+    ("rebar.config", "rebar3"),
+    ("rebar", "rebar3"),
+];
 
-    /// A fake `HttpClient` that records the `authorization` header of the last
-    /// request it was sent and replies with a canned package release.
-    #[derive(Default)]
-    struct AuthorizationCapturingHttpClient {
-        last_authorization: Mutex<Option<String>>,
+#[derive(Debug, PartialEq, Eq)]
+enum ReleaseMetaError {
+    Tar(String),
+    MissingMetadata,
+    Parse(erlang_consult::Error),
+    InvalidApp,
+    InvalidBuildTools,
+}
+
+impl std::fmt::Display for ReleaseMetaError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Tar(error) => f.write_str(error),
+            Self::MissingMetadata => f.write_str("Unable to locate Hex package metadata.config"),
+            Self::Parse(error) => {
+                write!(f, "Unable to parse Hex package metadata.config: {error}")
+            }
+            Self::InvalidApp => {
+                f.write_str("Hex package metadata.config has a missing or invalid app")
+            }
+            Self::InvalidBuildTools => {
+                f.write_str("Hex package metadata.config has invalid build_tools")
+            }
+        }
     }
+}
 
-    #[async_trait::async_trait]
-    impl HttpClient for AuthorizationCapturingHttpClient {
-        async fn send(
-            &self,
-            request: http::Request<Vec<u8>>,
-        ) -> Result<http::Response<Vec<u8>>, Error> {
-            let authorization = request
-                .headers()
-                .get("authorization")
-                .map(|value| value.to_str().unwrap().to_string());
-            *self.last_authorization.lock().unwrap() = authorization;
+impl From<erlang_consult::Error> for ReleaseMetaError {
+    fn from(error: erlang_consult::Error) -> Self {
+        Self::Parse(error)
+    }
+}
 
-            let body = serde_json::json!({
-                "version": "1.0.0",
-                "checksum": "960090c2fb391784bb34267b099dc9315cc1b1f6013e7415bc763cef1905d7d3",
-                "requirements": {},
-                "meta": { "app": "gleam_stdlib", "build_tools": ["gleam"] }
-            })
-            .to_string()
-            .into_bytes();
+impl From<std::io::Error> for ReleaseMetaError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Tar(error.to_string())
+    }
+}
 
-            Ok(http::Response::builder().status(200).body(body).unwrap())
+fn release_meta_from_config(config: &[u8]) -> Result<ReleaseMeta, ReleaseMetaError> {
+    let terms = erlang_consult::read_all(config)?;
+
+    let mut app = None;
+    let mut build_tools = None;
+    let mut files = None;
+    for term in &terms {
+        let Term::Tuple(pair) = term else { continue };
+        let [key, value] = pair.as_slice() else {
+            continue;
+        };
+        match binary_text(key) {
+            Some("app") => app = binary_text(value).map(EcoString::from),
+            Some("build_tools") => build_tools = Some(value),
+            Some("files") => files = Some(value),
+            _ => {}
         }
     }
 
-    #[test]
-    fn get_package_release_authenticates_with_api_key() {
-        let http = AuthorizationCapturingHttpClient::default();
-        let credentials = hexpm::Credentials::ApiKey("secret-key".into());
+    let app = app
+        .filter(|app| config::is_valid_package_name(app))
+        .ok_or(ReleaseMetaError::InvalidApp)?;
 
-        let _ = futures::executor::block_on(get_package_release(
-            "gleam_stdlib",
-            &Version::new(1, 0, 0),
-            Some(&credentials),
-            &hexpm::Config::new(),
-            &http,
-        ))
-        .unwrap();
+    let build_tools = match (build_tools, files) {
+        (Some(Term::List(tools)), _) => tools
+            .iter()
+            .map(|tool| binary_text(tool).map(EcoString::from))
+            .collect::<Option<Vec<_>>>()
+            .ok_or(ReleaseMetaError::InvalidBuildTools)?
+            .into_iter()
+            .unique()
+            .collect(),
+        (_, Some(Term::List(files))) => guess_build_tools(files),
+        // We can also have no build tools
+        _ => vec![],
+    };
 
-        assert_eq!(
-            http.last_authorization.lock().unwrap().as_deref(),
-            Some("secret-key")
-        );
-    }
+    Ok(ReleaseMeta { app, build_tools })
+}
 
-    #[test]
-    fn get_package_release_is_anonymous_without_api_key() {
-        let http = AuthorizationCapturingHttpClient::default();
-
-        let _ = futures::executor::block_on(get_package_release(
-            "gleam_stdlib",
-            &Version::new(1, 0, 0),
-            None,
-            &hexpm::Config::new(),
-            &http,
-        ))
-        .unwrap();
-
-        assert_eq!(http.last_authorization.lock().unwrap().as_deref(), None);
+fn binary_text(term: &Term) -> Option<&str> {
+    match term {
+        Term::Binary(bytes) => std::str::from_utf8(bytes).ok(),
+        Term::Atom(_) | Term::Tuple(_) | Term::List(_) | Term::Map(_) | Term::Integer(_) => None,
     }
 }
+
+/// Some old hex packages don't have build tools specified so we guess build
+/// tools from a release's top-level files the way Hex does.
+fn guess_build_tools(files: &[Term]) -> Vec<EcoString> {
+    BUILD_TOOL_FILES
+        .iter()
+        .filter(|(file, _)| files.iter().any(|name| binary_text(name) == Some(*file)))
+        .map(|(_, tool)| *tool)
+        .sorted()
+        .dedup()
+        .map(EcoString::from)
+        .collect()
+}
+
