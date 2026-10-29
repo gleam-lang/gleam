@@ -113,6 +113,11 @@
   ([Andrey Kozhev](https://github.com/ankddev) and
   ([Louis Pilfold](https://github.com/lpil))
 
+- The build tool now reads a Hex dependency's application name and build
+  tools from the package itself instead of the Hex API, avoiding API rate
+  limits when resolving dependencies.
+  ([John Downey](https://github.com/jtdowney))
+
 ### Language server
 
 - The language server will now offer "Discard unused variable" on each of

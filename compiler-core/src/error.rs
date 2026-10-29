@@ -478,6 +478,12 @@ pub enum Error {
         package: EcoString,
         version: Version,
     },
+
+    ReadPackageMetadata {
+        package: EcoString,
+        version: Version,
+        error: String,
+    },
 }
 
 #[derive(Debug, Eq, PartialEq, Clone, Copy)]
@@ -2395,6 +2401,26 @@ The error from the package manager client was:
                 }]
             }
 
+            Error::ReadPackageMetadata {
+                package,
+                version,
+                error,
+            } => {
+                let text = format!(
+                    "A problem was encountered when reading the Hex metadata of `{package}` {version}.
+The error was:
+
+    {error}"
+                );
+                vec![Diagnostic {
+                    title: "Failed to read package metadata".into(),
+                    text,
+                    hint: None,
+                    location: None,
+                    level: Level::Error,
+                }]
+            }
+
             Error::Http(error) => {
                 let text = format!(
                     "A HTTP request failed.
@@ -3069,6 +3095,9 @@ public API so cannot be published"
             }
             Error::CouldNotFindPackageVersionInHexRepo { package, version } => {
                 eco_format!("could not find {package}@{version} in the Hex repo")
+            }
+            Error::ReadPackageMetadata { error, .. } => {
+                eco_format!("reading package metadata failed: {error}")
             }
         }
     }

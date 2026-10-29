@@ -8,22 +8,24 @@ use gleam_core::{
     audit::Audit,
     build::{Mode, Telemetry},
     config::PackageConfig,
-    dependency,
-    manifest::{Manifest, ManifestPackageSource, PackageChanges, Resolved},
+    dependency, hex,
+    manifest::{Manifest, ManifestPackage, ManifestPackageSource, PackageChanges, Resolved},
     paths::ProjectPaths,
     requirement::Requirement,
 };
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    time::Instant,
+};
 
 use crate::{
     build_lock::BuildLock,
     dependencies::{pretty_print_major_versions_available, write_manifest_to_disc},
-    fs::ProjectIO,
 };
 
 use super::{
-    CheckMajorVersions, LocalPackages, UseManifest, add_missing_packages, is_same_requirements,
-    lookup_hex_package, path_dependency_configs_unchanged, provide_git_package,
+    CheckMajorVersions, LocalPackages, UseManifest, add_missing_packages, hex_downloader,
+    is_same_requirements, path_dependency_configs_unchanged, provide_git_package,
     provide_local_package, read_manifest_from_disc, remove_extra_packages, unlock_packages,
     verified_releases,
 };
@@ -44,6 +46,10 @@ pub fn ensure_packages_exist_locally(manifest: &Manifest, packages: &[EcoString]
     Ok(())
 }
 
+fn missing_hex_metadata(package: &ManifestPackage) -> bool {
+    package.is_hex() && package.otp_app.is_none()
+}
+
 pub struct DependencyManagerConfig {
     // If `Yes` we read the manifest from disc. If not set then we ignore any
     // manifest which will result in the latest versions of the dependency
@@ -57,13 +63,11 @@ pub struct DependencyManagerConfig {
 impl DependencyManagerConfig {
     pub fn into_dependency_manager<Telem: Telemetry, P: dependency::PackageFetcher>(
         self,
-        runtime: tokio::runtime::Handle,
         package_fetcher: P,
         telemetry: Telem,
         mode: Mode,
     ) -> DependencyManager<Telem, P> {
         DependencyManager {
-            runtime,
             package_fetcher,
             telemetry,
 
@@ -75,7 +79,6 @@ impl DependencyManagerConfig {
 }
 
 pub struct DependencyManager<Telem, P> {
-    runtime: tokio::runtime::Handle,
     package_fetcher: P,
     mode: Mode,
     use_manifest: UseManifest,
@@ -142,16 +145,39 @@ where
             manifest_for_resolver,
             packages_to_update,
         )?;
-        let resolved = Resolved {
+        Ok(Resolved {
             package_changes: PackageChanges::between_manifests(&existing_manifest, &new_manifest),
             manifest: new_manifest,
             requirements_changed,
-        };
-        Ok(resolved)
+        })
+    }
+
+    fn fetch_hex_metadata(
+        &self,
+        runtime: &tokio::runtime::Handle,
+        downloader: &hex::Downloader,
+        packages: &mut [ManifestPackage],
+        packages_needing_metadata: &HashSet<EcoString>,
+    ) -> Result<()> {
+        let fetched = runtime.block_on(future::try_join_all(
+            packages
+                .iter_mut()
+                .filter(|package| packages_needing_metadata.contains(&package.name))
+                .map(|package| async move {
+                    let meta = downloader.read_release_meta(package).await?;
+                    Ok::<_, Error>((package, meta))
+                }),
+        ))?;
+        for (package, meta) in fetched {
+            package.otp_app = Some(meta.app);
+            package.build_tools = meta.build_tools;
+        }
+        Ok(())
     }
 
     pub fn resolve_and_download_versions(
         &self,
+        runtime: &tokio::runtime::Handle,
         paths: &ProjectPaths,
         new_package: Option<(Vec<(EcoString, Requirement)>, bool)>,
         packages_to_update: Vec<EcoString>,
@@ -165,8 +191,6 @@ where
 
         let lock = BuildLock::new_packages(paths)?;
         let _guard = lock.lock(&self.telemetry);
-
-        let fs = ProjectIO::boxed();
 
         // Read the project config
         let mut config = crate::config::read(paths.root_config())?;
@@ -227,21 +251,67 @@ where
         }
 
         // Determine what versions we need
-        let resolved = self.resolve_versions(paths, &config, packages_to_update)?;
+        let mut resolved = self.resolve_versions(paths, &config, packages_to_update)?;
+        let packages_needing_metadata: HashSet<EcoString> = if resolved.any_changes() {
+            resolved
+                .manifest
+                .packages
+                .iter()
+                .filter(|package| missing_hex_metadata(package))
+                .map(|package| package.name.clone())
+                .collect()
+        } else {
+            HashSet::new()
+        };
         let local = LocalPackages::read_from_disc(paths)?;
+
+        let missing_packages = local.missing_local_packages(&resolved.manifest, &project_name);
+        let missing_git_packages: Vec<_> = missing_packages
+            .iter()
+            .copied()
+            .filter(|package| package.is_git())
+            .cloned()
+            .collect();
+        let missing_hex_names: HashSet<EcoString> = missing_packages
+            .iter()
+            .copied()
+            .filter(|package| package.is_hex())
+            .map(|package| package.name.clone())
+            .collect();
+
+        let num_to_download = missing_git_packages.len() + missing_hex_names.len();
+        let downloader = hex_downloader(paths);
+
+        if !packages_needing_metadata.is_empty() {
+            self.fetch_hex_metadata(
+                runtime,
+                &downloader,
+                &mut resolved.manifest.packages,
+                &packages_needing_metadata,
+            )?;
+        }
 
         // Remove any packages that are no longer required due to gleam.toml changes
         remove_extra_packages(paths, &local, &resolved.manifest, &self.telemetry)?;
 
         // Download them from Hex to the local cache
-        self.runtime.block_on(add_missing_packages(
-            paths,
-            fs,
-            &resolved.manifest,
-            &local,
-            project_name,
-            &self.telemetry,
-        ))?;
+        if num_to_download > 0 {
+            self.telemetry.downloading_package("packages");
+            let start = Instant::now();
+            let missing_hex_packages = resolved
+                .manifest
+                .packages
+                .iter()
+                .filter(|package| missing_hex_names.contains(&package.name));
+            runtime.block_on(add_missing_packages(
+                paths,
+                &downloader,
+                missing_hex_packages,
+                &missing_git_packages,
+                &project_name,
+            ))?;
+            self.telemetry.packages_downloaded(start, num_to_download);
+        }
 
         // Record information about the downloaded packages to the build directory.
         LocalPackages::from_manifest(&resolved.manifest).write_to_disc(paths)?;
@@ -380,33 +450,47 @@ where
             &locked,
         )?;
 
-        let verified_releases =
+        let mut verified_releases =
             verified_releases(&self.package_fetcher, &resolved, &provided_packages)?;
 
-        // Convert the hex packages and local packages into manifest packages
-        let credentials = crate::hex::read_env_readonly_api_key();
-        let manifest_packages =
-            self.runtime
-                .block_on(future::try_join_all(resolved.into_iter().map(
-                    |(name, version)| async {
-                        // Local and git packages are provided directly; hex packages
-                        // are looked up and pinned to their signed release metadata.
-                        match provided_packages.get(name.as_str()) {
-                            Some(package) => Ok(package.to_manifest_package(name.as_str())),
-                            None => {
-                                let verified = verified_releases
-                                    .get(&name)
-                                    .cloned()
-                                    .expect("verified_releases covers every resolved hex package");
-                                lookup_hex_package(name, version, verified, credentials.as_ref())
-                                    .await
+        let existing_packages: HashMap<&str, &ManifestPackage> = manifest
+            .map(|manifest| {
+                manifest
+                    .packages
+                    .iter()
+                    .map(|package| (package.name.as_str(), package))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let packages = resolved
+            .into_keys()
+            .map(|name| match provided_packages.get(name.as_str()) {
+                Some(package) => package.to_manifest_package(name.as_str()),
+                None => {
+                    let release = verified_releases
+                        .remove(&name)
+                        .expect("verified_releases covers every resolved hex package");
+                    match existing_packages.get(name.as_str()) {
+                        Some(existing)
+                            if existing.version == release.version
+                                && existing.source == release.source
+                                && !missing_hex_metadata(existing) =>
+                        {
+                            ManifestPackage {
+                                otp_app: existing.otp_app.clone(),
+                                build_tools: existing.build_tools.clone(),
+                                ..release
                             }
                         }
-                    },
-                )))?;
+                        _ => release,
+                    }
+                }
+            })
+            .collect();
 
         let manifest = Manifest {
-            packages: manifest_packages,
+            packages,
             requirements: config.all_direct_dependencies()?,
         };
 

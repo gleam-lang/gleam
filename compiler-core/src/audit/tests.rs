@@ -117,7 +117,6 @@ impl PackageRemote {
                     retirement_status,
                     outer_checksum: vec![],
                     security_advisories,
-                    meta: (),
                 },
             )
             .collect();

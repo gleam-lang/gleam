@@ -43,12 +43,12 @@ impl Audit {
                 continue;
             }
 
-            let hex_package = package_fetcher.get_package(&package.name)?;
+            let hex_package = package_fetcher.get_package(name)?;
 
             let Some(release) = hex_package
                 .releases
                 .iter()
-                .find(|release| release.version == package.version)
+                .find(|release| &release.version == version)
             else {
                 return Err(Error::CouldNotFindPackageVersionInHexRepo {
                     package: name.clone(),
@@ -143,12 +143,7 @@ impl Audit {
         out
     }
 
-    pub fn record_problems(
-        &mut self,
-        package: &EcoString,
-        version: &Version,
-        release: &Release<()>,
-    ) {
+    pub fn record_problems(&mut self, package: &EcoString, version: &Version, release: &Release) {
         if release.retirement_status.is_none() && release.security_advisories.is_empty() {
             return;
         }

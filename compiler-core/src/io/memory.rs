@@ -294,8 +294,9 @@ impl FileSystemReader for InMemoryFileSystem {
             .is_some_and(|file| file.is_directory())
     }
 
-    fn reader(&self, _path: &Utf8Path) -> Result<WrappedReader, Error> {
-        unreachable!("Memory reader unimplemented")
+    fn reader(&self, path: &Utf8Path) -> Result<WrappedReader, Error> {
+        let bytes = self.read_bytes(path)?;
+        Ok(WrappedReader::new(path, Box::new(io::Cursor::new(bytes))))
     }
 
     fn read_dir(&self, path: &Utf8Path) -> Result<ReadDir> {

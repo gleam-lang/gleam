@@ -26,7 +26,6 @@ x509-parser = "0.18"
 # Protobuf runtime
 prost = "0.14.4"
 
-base16 = { workspace = true, features = ["alloc"] }
 clap = { workspace = true, features = ["derive"] }
 ecow = { workspace = true, features = ["serde"] }
 http.workspace = true
@@ -36,6 +35,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+base16.workspace = true
 # toml encoding
 toml = "1.1"
 
