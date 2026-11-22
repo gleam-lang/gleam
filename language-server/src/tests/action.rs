@@ -13063,6 +13063,24 @@ fn wobble(_) { 1.0 }
 }
 
 #[test]
+fn extract_argument_inside_pipeline_step() {
+    assert_code_action!(
+        EXTRACT_FUNCTION,
+        r#"
+pub fn main() {
+  1
+  |> wibble(fn(value, _message) { value + 1 })
+  |> wobble
+}
+
+fn wibble(value, f) { f(value, Nil) }
+fn wobble(_) { 1.0 }
+"#,
+        find_position_of("fn(value").select_until(find_position_of("})").under_char(')'))
+    );
+}
+
+#[test]
 fn extract_final_steps_of_pipeline_with_arguments() {
     assert_code_action!(
         EXTRACT_FUNCTION,
