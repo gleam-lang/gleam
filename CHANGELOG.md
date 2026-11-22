@@ -437,6 +437,10 @@
   type error.
   ([Landon Boles](https://github.com/TheLDB))
 
+- Fixed a bug where the language server "Extract function" code action would
+  extract a whole pipeline step when only one of its arguments was selected.
+  ([Michał Fox](https://github.com/dualfroz))
+
 ## v1.19.2 - 2026-10-12
 
 ### Bug fixes

@@ -11934,6 +11934,9 @@ impl<'ast> ast::visit::Visit<'ast> for ExtractFunction<'ast> {
         }
 
         match &mut self.function {
+            // If the selection is inside a single step, like one of its
+            // arguments, we extract what's selected rather than the whole step.
+            None if !within(assignment_range, self.params.range) => {}
             None => {
                 self.function = Some(ExtractedFunction::new(ExtractedValue::PipelineSteps {
                     location: assignment.location,

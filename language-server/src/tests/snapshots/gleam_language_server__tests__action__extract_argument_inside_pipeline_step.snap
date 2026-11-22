@@ -1,0 +1,32 @@
+---
+source: language-server/src/tests/action.rs
+assertion_line: 13067
+expression: "\npub fn main() {\n  1\n  |> wibble(fn(value, _message) { value + 1 })\n  |> wobble\n}\n\nfn wibble(value, f) { f(value, Nil) }\nfn wobble(_) { 1.0 }\n"
+---
+----- BEFORE ACTION
+
+pub fn main() {
+  1
+  |> wibble(fn(value, _message) { value + 1 })
+            ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔↑
+  |> wobble
+}
+
+fn wibble(value, f) { f(value, Nil) }
+fn wobble(_) { 1.0 }
+
+
+----- AFTER ACTION
+
+pub fn main() {
+  1
+  |> wibble(function)
+  |> wobble
+}
+
+fn function(value: Int, _nil: Nil) -> Int {
+  value + 1
+}
+
+fn wibble(value, f) { f(value, Nil) }
+fn wobble(_) { 1.0 }
