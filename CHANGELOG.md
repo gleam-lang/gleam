@@ -108,6 +108,10 @@
 
 ### Language server
 
+- The language server now provides completions inside a labelled argument even
+  when the call is still missing some of its other arguments.
+  ([Asuka](https://github.com/akasakariko))
+
 - The language server will now offer "Discard unused variable" on each of
   alternative patterns.
   ([Andrey Kozhev](https://github.com/ankddev))

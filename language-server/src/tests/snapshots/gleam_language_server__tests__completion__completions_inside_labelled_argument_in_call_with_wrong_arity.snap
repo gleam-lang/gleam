@@ -1,0 +1,41 @@
+---
+source: language-server/src/tests/completion.rs
+expression: "\npub type Span {\n  Span(start: Int, end: Int)\n}\n\npub type SourceFile {\n  SourceFile(content: String)\n}\n\npub type Mutant {\n  Mutant(source_file: SourceFile, span: Span)\n}\n\npub fn replace_at(\n  string string: String,\n  at at: Int,\n  length length: Int,\n  with with: String,\n) -> String {\n  string\n}\n\npub fn main(mutant: Mutant) {\n  let content = mutant.source_file.content\n  replace_at(content, at: mutant.)\n}\n"
+---
+
+pub type Span {
+  Span(start: Int, end: Int)
+}
+
+pub type SourceFile {
+  SourceFile(content: String)
+}
+
+pub type Mutant {
+  Mutant(source_file: SourceFile, span: Span)
+}
+
+pub fn replace_at(
+  string string: String,
+  at at: Int,
+  length length: Int,
+  with with: String,
+) -> String {
+  string
+}
+
+pub fn main(mutant: Mutant) {
+  let content = mutant.source_file.content
+  replace_at(content, at: mutant.|)
+}
+
+
+----- Completion content -----
+source_file
+  kind:   Field
+  detail: SourceFile
+  sort:   2_source_file
+span
+  kind:   Field
+  detail: Span
+  sort:   2_span

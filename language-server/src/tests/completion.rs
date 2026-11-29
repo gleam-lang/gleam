@@ -2918,3 +2918,37 @@ fn attribute_completions_inside_function() {
     );
     insta::assert_snapshot!(insta::internals::AutoName, output, code);
 }
+
+// https://github.com/gleam-lang/gleam/issues/6529
+#[test]
+fn completions_inside_labelled_argument_in_call_with_wrong_arity() {
+    let code = "
+pub type Span {
+  Span(start: Int, end: Int)
+}
+
+pub type SourceFile {
+  SourceFile(content: String)
+}
+
+pub type Mutant {
+  Mutant(source_file: SourceFile, span: Span)
+}
+
+pub fn replace_at(
+  string string: String,
+  at at: Int,
+  length length: Int,
+  with with: String,
+) -> String {
+  string
+}
+
+pub fn main(mutant: Mutant) {
+  let content = mutant.source_file.content
+  replace_at(content, at: mutant.)
+}
+";
+
+    assert_completion!(TestProject::for_source(code), Position::new(24, 33));
+}

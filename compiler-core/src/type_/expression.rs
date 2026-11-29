@@ -4011,9 +4011,10 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
 
         // Ensure that the given args have the correct types
         let arguments_count = arguments_types.len();
+        let mut untyped_arguments = arguments.into_iter();
         let mut typed_arguments: Vec<_> = arguments_types
             .iter_mut()
-            .zip(arguments)
+            .zip(untyped_arguments.by_ref())
             .enumerate()
             .map(|(argument_index, (type_, arg))| {
                 if arg.uses_label_shorthand() {
@@ -4085,9 +4086,9 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
         // Register a reference to each labelled argument so the language server
         // can offer go-to-definition, find-references and rename on record
         // fields and function argument labels. We do this before adding back
-        // the ignored arguments below, as those are synthetic placeholders
-        // without a real value: their labels are registered using the locations
-        // captured before the values were discarded.
+        // the ignored arguments below, as those are not type checked like the
+        // others: their labels are registered using the locations captured
+        // before the values were discarded.
         if let Some(label_owner) = label_owner {
             for argument in &typed_arguments {
                 if let Some(label) = &argument.label
@@ -4125,23 +4126,37 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
         //
         // So now what we want to do is add back those labelled arguments to
         // make sure the LS can still see that those were explicitly supplied.
-        for IgnoredLabelledArgument {
-            label,
-            location,
-            implicit,
-            ..
-        } in ignored_labelled_arguments
-        {
-            typed_arguments.push(CallArg {
+        //
+        // We still infer those arguments, discarding any problem we might find
+        // as we have no way of telling what their expected types are, so that
+        // the language server can provide completions and other features
+        // inside of them.
+        if !ignored_labelled_arguments.is_empty() {
+            let problems = std::mem::take(self.problems);
+            let previous_panics = self.previous_panics;
+            let already_warned_for_unreachable_code = self.already_warned_for_unreachable_code;
+            let purity = self.purity;
+
+            for CallArg {
                 label,
-                value: TypedExpr::Invalid {
-                    location,
-                    type_: self.new_unbound_var(),
-                    extra_information: None,
-                },
-                implicit,
+                value,
                 location,
-            });
+                implicit,
+            } in untyped_arguments
+            {
+                let value = self.infer(value);
+                typed_arguments.push(CallArg {
+                    label,
+                    value,
+                    implicit,
+                    location,
+                });
+            }
+
+            *self.problems = problems;
+            self.previous_panics = previous_panics;
+            self.already_warned_for_unreachable_code = already_warned_for_unreachable_code;
+            self.purity = purity;
         }
 
         // We don't want to emit a warning for unreachable function call if the
