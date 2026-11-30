@@ -306,8 +306,11 @@ where
                         let feedback = project.feedback.response(compilation, warnings);
                         (Err(error), feedback)
                     }
-                    Err(e) => {
-                        let feedback = project.feedback.build_with_error(e, compilation, warnings);
+                    Err(error) => {
+                        let feedback =
+                            project
+                                .feedback
+                                .build_with_error(&error, compilation, warnings);
                         (Ok(Json::Null), feedback)
                     }
                 }

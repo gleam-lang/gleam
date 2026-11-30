@@ -140,7 +140,7 @@ impl FeedbackBookKeeper {
     ///
     pub fn build_with_error(
         &mut self,
-        error: Error,
+        error: &Error,
         compilation: Compilation,
         warnings: Vec<Warning>,
     ) -> Feedback {
@@ -176,7 +176,7 @@ impl FeedbackBookKeeper {
     }
 
     pub fn error(&mut self, error: Error) -> Feedback {
-        self.build_with_error(error, Compilation::No, vec![])
+        self.build_with_error(&error, Compilation::No, vec![])
     }
 
     fn insert_warning(&mut self, feedback: &mut Feedback, warning: Warning) {
@@ -315,7 +315,7 @@ mod tests {
         let locationless_error = Error::Gzip("Hello!".into());
 
         let feedback = book_keeper.build_with_error(
-            locationless_error.clone(),
+            &locationless_error,
             Compilation::Yes(vec![]),
             vec![warning1.clone()],
         );
@@ -354,11 +354,8 @@ mod tests {
             }),
         };
 
-        let feedback = book_keeper.build_with_error(
-            error.clone(),
-            Compilation::Yes(vec![]),
-            vec![warning1.clone()],
-        );
+        let feedback =
+            book_keeper.build_with_error(&error, Compilation::Yes(vec![]), vec![warning1.clone()]);
 
         assert_eq!(
             Feedback {
@@ -414,8 +411,7 @@ mod tests {
             }),
         };
 
-        let feedback =
-            book_keeper.build_with_error(error.clone(), Compilation::Yes(vec![]), vec![]);
+        let feedback = book_keeper.build_with_error(&error, Compilation::Yes(vec![]), vec![]);
 
         assert_eq!(
             Feedback {
@@ -456,7 +452,7 @@ mod tests {
         };
 
         let feedback =
-            book_keeper.build_with_error(error(&file1), Compilation::Yes(vec![]), vec![]);
+            book_keeper.build_with_error(&error(&file1), Compilation::Yes(vec![]), vec![]);
 
         assert_eq!(
             Feedback {
@@ -467,7 +463,7 @@ mod tests {
         );
 
         let feedback =
-            book_keeper.build_with_error(error(&file2), Compilation::Yes(vec![]), vec![]);
+            book_keeper.build_with_error(&error(&file2), Compilation::Yes(vec![]), vec![]);
 
         assert_eq!(
             Feedback {
@@ -498,8 +494,7 @@ mod tests {
             }),
         };
 
-        let feedback =
-            book_keeper.build_with_error(error.clone(), Compilation::Yes(vec![]), vec![]);
+        let feedback = book_keeper.build_with_error(&error, Compilation::Yes(vec![]), vec![]);
 
         assert_eq!(
             Feedback {
