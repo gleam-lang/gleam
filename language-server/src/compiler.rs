@@ -102,26 +102,26 @@ where
 
     pub fn compile(&mut self) -> Outcome<Vec<Utf8PathBuf>, Error> {
         // Lock the build directory to ensure to ensure we are the only one compiling
-        let _lock_guard: LockGuard = match self.locker.lock_for_build() {
+        let _lock_guard = match self.locker.lock_for_build() {
             Ok(it) => it,
-            Err(err) => return err.into(),
+            Err(error) => return error.into(),
         };
 
         // Verify that the build directory was created using the same version of
         // Gleam as we are running. If it is not then we discard the build
         // directory as the cache files may be in a different format.
-        if let Err(e) = self
+        if let Err(error) = self
             .project_compiler
             .check_gleam_version_and_build_configuration()
         {
-            return e.into();
+            return error.into();
         }
 
         self.project_compiler.reset_state_for_new_compile_run();
 
         let compiled_dependencies = match self.project_compiler.compile_dependencies() {
             Ok(it) => it,
-            Err(err) => return err.into(),
+            Err(error) => return error.into(),
         };
 
         // Store the compiled dependency module information
@@ -174,7 +174,7 @@ where
         // Record the compiled dependency modules
         let mut compiled_modules = compiled_dependencies
             .into_iter()
-            .map(|m| m.input_path)
+            .map(|module| module.input_path)
             .collect_vec();
 
         // Store the compiled module information
