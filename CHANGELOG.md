@@ -361,8 +361,8 @@
   ([Max Wilhelmsson](https://github.com/Maoxen))
 
 - The language server will now stop analysing packages when all Gleam files
-  from the package have been closed have been closed, freeing used memory and
-  clearing any remaining diagnostics.
+  from the package have been closed, freeing used memory and clearing any
+  remaining diagnostics.
   ([TrippleCCC](https://github.com/TrippleCCC))
 
 - The language server's "Generate type" code action now places generated
