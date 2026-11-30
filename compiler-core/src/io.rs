@@ -41,14 +41,16 @@ pub fn validate_safe_relative_path(path: &Utf8Path) -> Result<(), &'static str> 
 /// Takes in a source path and a target path and determines a relative path
 /// from source -> target.
 /// If given a relative target path, no calculation occurs.
+/// For paths on different drives on windows, no calculation occurs.
 /// # Panics
 /// The provided source path should be absolute, otherwise will panic.
 pub fn make_relative(source_path: &Utf8Path, target_path: &Utf8Path) -> Utf8PathBuf {
     assert!(source_path.is_absolute());
-    // Input target will always be canonicalised whereas source will not
+    // Source path will always be absolute, target path will sometimes be.
     // This causes problems with diffing on windows since canonicalised paths have a special root
-    // As such we are attempting to strip the target path
+    // As such we are attempting to strip the prefixes from both paths
     let target_path = strip_windows_verbatim_prefix(target_path);
+    let source_path = strip_windows_verbatim_prefix(source_path);
 
     match target_path.is_absolute() {
         true => pathdiff::diff_utf8_paths(target_path, source_path)
@@ -134,6 +136,17 @@ fn test_make_relative_source_relative_panics() {
 #[should_panic]
 fn test_make_relative_source_relative_panics() {
     let _ = make_relative(r"..\dev\erlang\lustre".into(), r"\".into());
+}
+
+#[cfg(windows)]
+#[test]
+fn test_make_relative_canonicalised_source() {
+    let result = make_relative(
+        r"\\?\C:\User\gleam_project\build\dev\erlang\lustre".into(),
+        r"C:\User\gleam_project\build\packages\lustre\priv".into(),
+    );
+
+    assert_eq!(result, Utf8PathBuf::from(r"..\..\..\packages\lustre\priv"));
 }
 
 pub trait Reader: io::Read {
