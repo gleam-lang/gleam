@@ -166,6 +166,8 @@ impl Hydrator {
                     parameters,
                     type_: return_type,
                     deprecation,
+                    module: declaration_module,
+                    name: declaration_name,
                     ..
                 } = environment
                     .get_type_constructor(&module, name)
@@ -180,32 +182,26 @@ impl Hydrator {
                     })?
                     .clone();
 
-                if let Some((type_module, type_name)) = return_type.named_type_name() {
-                    let reference_kind = if let Some((module_alias, module_location)) = &module {
-                        ReferenceKind::Qualified {
-                            module_alias: module_alias.clone(),
-                            module_location: *module_location,
-                        }
-                    } else if let Some(UnqualifiedImport { has_alias, .. }) =
-                        &environment.unqualified_imported_types.get(name)
-                        && *has_alias
-                    {
-                        ReferenceKind::Alias
-                    } else {
-                        ReferenceKind::Unqualified
-                    };
-                    environment.references.register_type_reference(
-                        type_module,
-                        type_name,
-                        name,
-                        *name_location,
-                        reference_kind,
-                    );
+                let reference_kind = if let Some((module_alias, module_location)) = &module {
+                    ReferenceKind::Qualified {
+                        module_alias: module_alias.clone(),
+                        module_location: *module_location,
+                    }
+                } else if let Some(UnqualifiedImport { has_alias, .. }) =
+                    &environment.unqualified_imported_types.get(name)
+                    && *has_alias
+                {
+                    ReferenceKind::Alias
                 } else {
-                    environment
-                        .references
-                        .register_type_reference_in_call_graph(name.clone());
-                }
+                    ReferenceKind::Unqualified
+                };
+                environment.references.register_type_reference(
+                    declaration_module,
+                    declaration_name,
+                    name,
+                    *name_location,
+                    reference_kind,
+                );
 
                 match deprecation {
                     Deprecation::NotDeprecated => {}
