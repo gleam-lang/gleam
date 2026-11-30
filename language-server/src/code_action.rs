@@ -1394,14 +1394,11 @@ fn definition_containing_position<'a>(
     definitions: &'a TypedDefinitions,
     position: u32,
 ) -> Option<TypedDefinition<'a>> {
-    definitions
-        .iter_definitions()
-        .filter(|definition| {
-            let span = definition.full_location();
+    definitions.iter_definitions().find(|definition| {
+        let span = definition.full_location();
 
-            span.start <= position && position <= span.end
-        })
-        .next()
+        span.start <= position && position <= span.end
+    })
 }
 
 fn suggest_imports(
