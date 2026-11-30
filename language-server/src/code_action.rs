@@ -1322,51 +1322,51 @@ pub fn code_action_generate_type(
             definition_containing_position(&module.ast.definitions, location.start);
 
         let (is_public, insert_at, prefix_newline) = match maybe_definition {
-            Some(definition) => {
-                let (insertion_position, prefix_newline) = match definition {
-                    // Types -> generate below
-                    TypedDefinition::CustomType(_) | TypedDefinition::TypeAlias(_) => {
-                        (definition.full_location().end, "\n\n")
-                    }
+            // Types -> generate below
+            Some(
+                TypedDefinition::CustomType(CustomType {
+                    end_position: end,
+                    publicity,
+                    ..
+                })
+                | TypedDefinition::TypeAlias(ast::TypeAlias {
+                    location: SrcSpan { start: _, end },
+                    publicity,
+                    ..
+                }),
+            ) => (publicity.is_public(), *end, "\n\n"),
 
-                    // Functions and constants -> generate above
-                    TypedDefinition::Function(function) => {
-                        // If the function has any doc comments we want the generated type to
-                        // end up above the doc comment too! So we consider the documentation's
-                        // start as the start of the function definition.
-                        (
-                            match function.documentation {
-                                None => function.full_location().start,
-                                Some((documentation_start, _)) => {
-                                    // The `documentation_start` we track here is the start of the
-                                    // written content right after the `///`, so we also need to
-                                    // subtract 3 here to make sure we start before the `///`.
-                                    documentation_start - 3
-                                }
-                            },
-                            "",
-                        )
-                    }
+            // Functions and constants -> generate above
 
-                    TypedDefinition::Constant(constant) => (constant.location.start, ""),
-                };
+            // If the function has any doc comments we want the generated type to
+            // end up above the doc comment too! So we consider the documentation's
+            // start as the start of the function definition.
+            //
+            // The documentation start we track here is the start of the
+            // written content right after the `///`, so we also need to
+            // subtract 3 here to make sure we start before the `///`.
+            Some(TypedDefinition::Function(ast::Function {
+                publicity,
+                documentation: Some((start, _)),
+                ..
+            })) => (publicity.is_public(), start - 3, ""),
 
-                (
-                    definition.publicity().is_public(),
-                    insertion_position,
-                    prefix_newline,
-                )
-            }
+            Some(TypedDefinition::Function(ast::Function {
+                publicity,
+                location,
+                ..
+            })) => (publicity.is_public(), location.start, ""),
+
+            Some(TypedDefinition::Constant(ast::ModuleConstant {
+                location,
+                publicity,
+                ..
+            })) => (publicity.is_public(), location.start, ""),
+
             None => (false, module.code.len() as u32, ""),
         };
 
-        let insert_range = src_span_to_lsp_range(
-            SrcSpan {
-                start: insert_at,
-                end: insert_at,
-            },
-            line_numbers,
-        );
+        let insert_range = src_span_to_lsp_range(SrcSpan::new(insert_at, insert_at), line_numbers);
 
         let pub_prefix = if is_public { "pub " } else { "" };
         let new_text = if parameter_names.is_empty() {
