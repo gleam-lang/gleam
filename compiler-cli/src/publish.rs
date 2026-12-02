@@ -1214,6 +1214,19 @@ fn prevent_publish_local_dependency() {
 }
 
 #[test]
+fn prevent_publish_local_dependency_error_message() {
+    let config = PackageConfig {
+        dependencies: [("provided".into(), Requirement::path("./path/to/package"))].into(),
+        ..PackageConfig::default()
+    };
+    let result = metadata_config(&config, &HashMap::new(), &[], &[]);
+    insta::assert_snapshot!(
+        insta::internals::AutoName,
+        result.unwrap_err().pretty_string()
+    );
+}
+
+#[test]
 fn prevent_publish_git_dependency() {
     let config = PackageConfig {
         dependencies: [(
@@ -1228,6 +1241,23 @@ fn prevent_publish_git_dependency() {
         Err(Error::PublishNonHexDependencies {
             package: "provided".into()
         })
+    );
+}
+
+#[test]
+fn prevent_publish_git_dependency_error_message() {
+    let config = PackageConfig {
+        dependencies: [(
+            "provided".into(),
+            Requirement::git("https://github.com/gleam-lang/gleam.git", "da6e917"),
+        )]
+        .into(),
+        ..PackageConfig::default()
+    };
+    let result = metadata_config(&config, &HashMap::new(), &[], &[]);
+    insta::assert_snapshot!(
+        insta::internals::AutoName,
+        result.unwrap_err().pretty_string()
     );
 }
 
