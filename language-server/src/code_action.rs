@@ -8324,6 +8324,23 @@ impl<'ast> ast::visit::Visit<'ast> for ConvertToPipe<'ast> {
         self.pipeline_needs_outer_braces = pipeline_needs_outer_braces;
     }
 
+    fn visit_typed_expr_tuple_index(
+        &mut self,
+        _location: &'ast SrcSpan,
+        _type_: &'ast Arc<Type>,
+        _index: &'ast u64,
+        tuple: &'ast TypedExpr,
+    ) {
+        let pipeline_needs_outer_braces = self.pipeline_needs_outer_braces;
+        if tuple.is_call() {
+            self.pipeline_needs_outer_braces = true;
+        }
+
+        ast::visit::visit_typed_expr(self, tuple);
+
+        self.pipeline_needs_outer_braces = pipeline_needs_outer_braces;
+    }
+
     fn visit_typed_expr_bin_op(
         &mut self,
         _location: &'ast SrcSpan,
