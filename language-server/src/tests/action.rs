@@ -10197,6 +10197,32 @@ pub fn main() {
 }
 
 #[test]
+fn convert_to_pipe_on_the_left_of_binop_does_add_outer_braces() {
+    assert_code_action!(
+        CONVERT_TO_PIPE,
+        "
+pub fn main() {
+  wibble(waa) * 1
+}
+",
+        find_position_of("wibble").to_selection()
+    );
+}
+
+#[test]
+fn convert_to_pipe_on_the_right_of_binop_does_add_outer_braces() {
+    assert_code_action!(
+        CONVERT_TO_PIPE,
+        "
+pub fn main() {
+  \"hello, \" <> wibble(waa)
+}
+",
+        find_position_of("wibble").to_selection()
+    );
+}
+
+#[test]
 fn convert_to_pipe_with_comparison_adds_braces() {
     assert_code_action!(
         CONVERT_TO_PIPE,

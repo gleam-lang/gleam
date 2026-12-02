@@ -475,7 +475,8 @@
   ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
 
 - Fixed a bug where the language server would generate invalid code when
-  applying the "convert to pipe" code action to a record field access.
+  applying the "convert to pipe" code action to a record field access, or to a
+  side of a binary operator.
   ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
 
 - Fixed a typo in a compiler error message for missing type arguments.
