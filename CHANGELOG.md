@@ -53,6 +53,13 @@
   - `,`
   ```
 
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
+- The inference of tuple access is now fault tolerant, meaning that an error
+  with a tuple index will not stop the language server from providing code
+  actions and hover hints for the accessed value.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
 - The compiler now ignores the `ERL_AFLAGS`, `ERL_FLAGS`, and `ERL_ZFLAGS`
   environment variables when compiling Erlang code, so flags meant for running
   your application no longer affect compilation.
