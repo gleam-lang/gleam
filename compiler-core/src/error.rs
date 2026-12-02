@@ -78,7 +78,7 @@ pub struct DefinedModuleOrigin {
 }
 
 /// A module for which type checking failed.
-#[derive(Debug, Eq, PartialEq, Clone)]
+#[derive(Debug, Clone)]
 pub struct FailedModule {
     pub path: Utf8PathBuf,
     pub src: EcoString,
