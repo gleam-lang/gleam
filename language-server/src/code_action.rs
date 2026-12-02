@@ -8182,10 +8182,10 @@ pub struct ConvertToPipeArg<'a> {
     /// The position (0-based) of the argument.
     position: usize,
     /// The argument we have to pipe.
-    arg: &'a TypedCallArg,
+    argument: &'a TypedCallArg,
     /// The span of the argument following the one we have to pipe, if there's
     /// any.
-    next_arg: Option<SrcSpan>,
+    next_argument: Option<SrcSpan>,
 }
 
 impl<'a> ConvertToPipe<'a> {
@@ -8210,50 +8210,54 @@ impl<'a> ConvertToPipe<'a> {
             called,
             call,
             position,
-            arg,
-            next_arg,
+            argument,
+            next_argument,
         }) = self.argument_to_pipe
         else {
             return vec![];
         };
 
-        let arg_location = if arg.uses_label_shorthand() {
+        let arg_location = if argument.uses_label_shorthand() {
             SrcSpan {
-                start: arg.location.start,
-                end: arg.location.end - 1,
+                start: argument.location.start,
+                end: argument.location.end - 1,
             }
-        } else if arg.label.is_some() {
-            arg.value.location()
+        } else if argument.label.is_some() {
+            argument.value.location()
         } else {
-            arg.location
+            argument.location
         };
 
-        let arg_text = code_at(self.module, arg_location);
+        let argument_text = code_at(self.module, arg_location);
         // If the expression being piped is a binary operation with
         // precedence lower than pipes then we have to wrap it in curly
         // braces to not mess with the order of operations.
-        let arg_text = if let TypedExpr::BinOp { operator, .. } = arg.value
+        let argument_text = if let TypedExpr::BinOp { operator, .. } = argument.value
             && operator.precedence() < PIPE_PRECEDENCE
         {
-            &format!("{{ {arg_text} }}")
+            &format!("{{ {argument_text} }}")
         } else {
-            arg_text
+            argument_text
         };
 
-        match next_arg {
+        match next_argument {
             // When extracting an argument we never want to remove any explicit
             // label that was written down, so in case it is labelled (be it a
             // shorthand or not) we'll always replace the value with a `_`
-            _ if arg.uses_label_shorthand() => self.edits.insert(arg.location.end, " _".into()),
-            _ if arg.label.is_some() => self.edits.replace(arg.value.location(), "_".into()),
+            _ if argument.uses_label_shorthand() => {
+                self.edits.insert(argument.location.end, " _".into())
+            }
+            _ if argument.label.is_some() => {
+                self.edits.replace(argument.value.location(), "_".into())
+            }
 
             // Now we can deal with unlabelled arguments:
             // If we're removing the first argument and there's other arguments
             // after it, we need to delete the comma that was separating the
             // two.
-            Some(next_arg) if position == 0 => self.edits.delete(SrcSpan {
-                start: arg.location.start,
-                end: next_arg.start,
+            Some(next_argument) if position == 0 => self.edits.delete(SrcSpan {
+                start: argument.location.start,
+                end: next_argument.start,
             }),
             // Otherwise, if we're deleting the first argument and there's
             // no other arguments following it, we remove the call's
@@ -8264,12 +8268,13 @@ impl<'a> ConvertToPipe<'a> {
             }),
             // In all other cases we're piping something that is not the first
             // argument so we just replace it with an `_`.
-            _ => self.edits.replace(arg.location, "_".into()),
+            _ => self.edits.replace(argument.location, "_".into()),
         }
 
         // Finally we can add the argument that was removed as the first step
         // of the newly defined pipeline.
-        self.edits.insert(call.start, format!("{arg_text} |> "));
+        self.edits
+            .insert(call.start, format!("{argument_text} |> "));
 
         let mut action = Vec::with_capacity(1);
         CodeActionBuilder::new("Convert to pipe")
@@ -8351,8 +8356,8 @@ impl<'ast> ast::visit::Visit<'ast> for ConvertToPipe<'ast> {
             called: fun.location(),
             call: *location,
             position,
-            arg,
-            next_arg: arguments
+            argument: arg,
+            next_argument: arguments
                 .get(position + 1)
                 .map(|argument| argument.location),
         });
