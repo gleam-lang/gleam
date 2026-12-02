@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2024 The Gleam contributors
 
+use std::assert_matches;
+
 use super::*;
 use insta::assert_debug_snapshot;
 use insta::assert_snapshot;
@@ -48,7 +50,7 @@ fn hex_session_revoked() {
 
 #[test]
 fn hex_error_conversion() {
-    assert_eq!(
+    assert_matches!(
         Error::hex(hexpm::ApiError::OAuthRefreshTokenRejected),
         Error::HexSessionRevoked
     );

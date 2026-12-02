@@ -524,8 +524,8 @@ fn provide_existing_package() {
         &mut vec!["root".into(), "subpackage".into()],
     );
     assert_eq!(
-        result,
-        Ok(hexpm::version::Range::new("== 0.1.0".into()).unwrap())
+        result.unwrap(),
+        hexpm::version::Range::new("== 0.1.0".into()).unwrap()
     );
 
     let result = provide_local_package(
@@ -537,8 +537,8 @@ fn provide_existing_package() {
         &mut vec!["root".into(), "subpackage".into()],
     );
     assert_eq!(
-        result,
-        Ok(hexpm::version::Range::new("== 0.1.0".into()).unwrap())
+        result.unwrap(),
+        hexpm::version::Range::new("== 0.1.0".into()).unwrap()
     );
 }
 
@@ -555,8 +555,8 @@ fn provide_conflicting_package() {
         &mut vec!["root".into(), "subpackage".into()],
     );
     assert_eq!(
-        result,
-        Ok(hexpm::version::Range::new("== 0.1.0".into()).unwrap())
+        result.unwrap(),
+        hexpm::version::Range::new("== 0.1.0".into()).unwrap()
     );
 
     let result = provide_package(
@@ -592,8 +592,8 @@ fn provided_is_absolute() {
         &mut vec!["root".into(), "subpackage".into()],
     );
     assert_eq!(
-        result,
-        Ok(hexpm::version::Range::new("== 0.1.0".into()).unwrap())
+        result.unwrap(),
+        hexpm::version::Range::new("== 0.1.0".into()).unwrap()
     );
     let package = provided.get("hello_world").unwrap().clone();
     match package.source {
@@ -624,6 +624,25 @@ fn provided_recursive() {
             packages: vec!["subpackage".into(), "hello_world".into()],
         })
     )
+}
+
+#[test]
+fn provided_recursive_error_message() {
+    let mut provided = HashMap::new();
+    let project_paths = crate::project_paths_at_current_directory_without_toml();
+    let result = provide_local_package(
+        "hello_world".into(),
+        Utf8Path::new("./test/hello_world"),
+        Utf8Path::new("./"),
+        &project_paths,
+        &mut provided,
+        &mut vec!["root".into(), "hello_world".into(), "subpackage".into()],
+    );
+
+    insta::assert_snapshot!(
+        insta::internals::AutoName,
+        result.unwrap_err().pretty_string()
+    );
 }
 
 #[test]
@@ -835,8 +854,8 @@ fn provided_git_path_package_resolves_repo_relative_path() {
         &repo_root,
     );
     assert_eq!(
-        result,
-        Ok((repo_root.join("hello_world"), "hello_world".into()))
+        result.unwrap(),
+        (repo_root.join("hello_world"), "hello_world".into())
     );
 }
 
@@ -884,8 +903,8 @@ version = "0.2.0"
         &mut vec!["root".into()],
     );
     assert_eq!(
-        result,
-        Ok(hexpm::version::Range::new("== 0.1.0".into()).unwrap())
+        result.unwrap(),
+        hexpm::version::Range::new("== 0.1.0".into()).unwrap()
     );
     let package = provided.get("package_b").unwrap();
     assert_eq!(
@@ -941,8 +960,8 @@ package_b = { path = "../.." }
         &mut vec!["root".into()],
     );
     assert_eq!(
-        result,
-        Ok(hexpm::version::Range::new("== 0.1.0".into()).unwrap())
+        result.unwrap(),
+        hexpm::version::Range::new("== 0.1.0".into()).unwrap()
     );
     // A path dependency resolving to the repository root must match how the
     // same package is provided when declared directly as a git dependency
@@ -980,6 +999,28 @@ fn provided_git_path_package_rejects_missing_directory() {
             path: "../missing".into(),
             repo: "https://github.com/gleam-lang/wibble.git".into(),
         })
+    );
+}
+
+#[test]
+fn provided_git_path_package_rejects_missing_directory_error_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
+    let repo = base.join("repo");
+    fs::mkdir(&repo.join("parent")).unwrap();
+
+    let repo_root = fs::canonicalise(&repo).unwrap();
+    let result = resolve_git_path_package(
+        &"missing".into(),
+        Utf8Path::new("../missing"),
+        &"https://github.com/gleam-lang/wibble.git".into(),
+        &repo_root.join("parent"),
+        &repo_root,
+    );
+
+    insta::assert_snapshot!(
+        insta::internals::AutoName,
+        result.unwrap_err().pretty_string()
     );
 }
 
@@ -1048,6 +1089,29 @@ fn provided_git_path_package_rejects_escaping_path() {
     );
 }
 
+#[test]
+fn provided_git_path_package_rejects_escaping_path_error_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
+    let repo = base.join("repo");
+    let outside = base.join("outside");
+    fs::mkdir(&repo.join("parent")).unwrap();
+    fs::mkdir(&outside).unwrap();
+
+    let repo_root = fs::canonicalise(&repo).unwrap();
+    let result = resolve_git_path_package(
+        &"package_a".into(),
+        Utf8Path::new("../../outside"),
+        &"https://github.com/gleam-lang/wibble.git".into(),
+        &repo_root.join("parent"),
+        &repo_root,
+    );
+    insta::assert_snapshot!(
+        insta::internals::AutoName,
+        result.unwrap_err().pretty_string()
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn provided_git_path_package_rejects_symlink_escaping_repo() {
@@ -1074,6 +1138,31 @@ fn provided_git_path_package_rejects_symlink_escaping_repo() {
             path: "../escape".into(),
             repo: "https://github.com/gleam-lang/wibble.git".into(),
         })
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn provided_git_path_package_rejects_symlink_escaping_repo_error_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
+    let repo = base.join("repo");
+    let outside = base.join("outside");
+    fs::mkdir(&repo.join("parent")).unwrap();
+    fs::mkdir(&outside).unwrap();
+    std::os::unix::fs::symlink(outside.as_std_path(), repo.join("escape").as_std_path()).unwrap();
+
+    let repo_root = fs::canonicalise(&repo).unwrap();
+    let result = resolve_git_path_package(
+        &"escape".into(),
+        Utf8Path::new("../escape"),
+        &"https://github.com/gleam-lang/wibble.git".into(),
+        &repo_root.join("parent"),
+        &repo_root,
+    );
+    insta::assert_snapshot!(
+        insta::internals::AutoName,
+        result.unwrap_err().pretty_string()
     );
 }
 
@@ -1123,8 +1212,7 @@ fn git_checkout_cleanup_deletes_staging_directory() {
         commit: "95cd2c2f45907e5571e9b5fcdfb27ff35cdcdd29".into(),
         staging_path: staging_path.clone(),
     };
-    assert_eq!(checkout.cleanup(), Ok(()));
-
+    checkout.cleanup().unwrap();
     assert!(!staging_path.exists());
 }
 
@@ -1133,7 +1221,7 @@ fn git_checkout_cleanup_without_staging_is_noop() {
     let checkout = GitCheckout::InPlace {
         commit: "95cd2c2f45907e5571e9b5fcdfb27ff35cdcdd29".into(),
     };
-    assert_eq!(checkout.cleanup(), Ok(()));
+    checkout.cleanup().unwrap();
 }
 
 #[test]
@@ -1166,7 +1254,7 @@ fn remove_unused_git_clones_sweeps_unexpected_directories() {
         }],
     };
 
-    assert_eq!(remove_unused_git_clones(&paths, &manifest), Ok(()));
+    remove_unused_git_clones(&paths, &manifest).unwrap();
 
     assert!(expected_clone.is_dir());
     assert!(!stale_clone.exists());
@@ -1183,7 +1271,7 @@ fn remove_unused_git_clones_missing_directory_is_noop() {
         packages: vec![],
     };
 
-    assert_eq!(remove_unused_git_clones(&paths, &manifest), Ok(()));
+    remove_unused_git_clones(&paths, &manifest).unwrap();
 }
 
 #[test]
