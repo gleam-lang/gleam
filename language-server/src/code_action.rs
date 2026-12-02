@@ -8151,6 +8151,7 @@ pub struct ConvertToPipe<'a> {
     params: &'a CodeActionParams,
     edits: TextEdits<'a>,
     argument_to_pipe: Option<ConvertToPipeArg<'a>>,
+    pipeline_needs_outer_braces: bool,
     visited_item: VisitedItem,
 }
 
@@ -8186,6 +8187,9 @@ pub struct ConvertToPipeArg<'a> {
     /// The span of the argument following the one we have to pipe, if there's
     /// any.
     next_argument: Option<SrcSpan>,
+    /// If the pipeline we're generating has to be wrapped in braces in order
+    /// not to change the meaning of the refactored code.
+    pipeline_needs_outer_braces: bool,
 }
 
 impl<'a> ConvertToPipe<'a> {
@@ -8200,6 +8204,7 @@ impl<'a> ConvertToPipe<'a> {
             edits: TextEdits::new(line_numbers),
             visited_item: VisitedItem::RegularExpression,
             argument_to_pipe: None,
+            pipeline_needs_outer_braces: false,
         }
     }
 
@@ -8212,6 +8217,7 @@ impl<'a> ConvertToPipe<'a> {
             position,
             argument,
             next_argument,
+            pipeline_needs_outer_braces,
         }) = self.argument_to_pipe
         else {
             return vec![];
@@ -8273,8 +8279,18 @@ impl<'a> ConvertToPipe<'a> {
 
         // Finally we can add the argument that was removed as the first step
         // of the newly defined pipeline.
-        self.edits
-            .insert(call.start, format!("{argument_text} |> "));
+        self.edits.insert(
+            call.start,
+            if pipeline_needs_outer_braces {
+                format!("{{ {argument_text} |> ")
+            } else {
+                format!("{argument_text} |> ")
+            },
+        );
+
+        if pipeline_needs_outer_braces {
+            self.edits.insert(call.end, " }".into());
+        }
 
         let mut action = Vec::with_capacity(1);
         CodeActionBuilder::new("Convert to pipe")
@@ -8287,6 +8303,26 @@ impl<'a> ConvertToPipe<'a> {
 }
 
 impl<'ast> ast::visit::Visit<'ast> for ConvertToPipe<'ast> {
+    fn visit_typed_expr_record_access(
+        &mut self,
+        _location: &'ast SrcSpan,
+        _field_start: &'ast u32,
+        _type_: &'ast Arc<Type>,
+        _label: &'ast EcoString,
+        _index: &'ast u64,
+        record: &'ast TypedExpr,
+        _documentation: &'ast Option<EcoString>,
+    ) {
+        let pipeline_needs_outer_braces = self.pipeline_needs_outer_braces;
+        if record.is_call() {
+            self.pipeline_needs_outer_braces = true;
+        }
+
+        ast::visit::visit_typed_expr(self, record);
+
+        self.pipeline_needs_outer_braces = pipeline_needs_outer_braces;
+    }
+
     fn visit_typed_expr_call(
         &mut self,
         location: &'ast SrcSpan,
@@ -8295,6 +8331,11 @@ impl<'ast> ast::visit::Visit<'ast> for ConvertToPipe<'ast> {
         arguments: &'ast [TypedCallArg],
         _open_parenthesis: &'ast Option<u32>,
     ) {
+        // Anything visited inside this call, like one of its arguments, will
+        // not need braces!
+        let pipeline_needs_outer_braces = self.pipeline_needs_outer_braces;
+        self.pipeline_needs_outer_braces = false;
+
         if arguments.iter().any(|arg| arg.is_capture_hole()) {
             return;
         }
@@ -8357,6 +8398,7 @@ impl<'ast> ast::visit::Visit<'ast> for ConvertToPipe<'ast> {
             call: *location,
             position,
             argument: arg,
+            pipeline_needs_outer_braces,
             next_argument: arguments
                 .get(position + 1)
                 .map(|argument| argument.location),

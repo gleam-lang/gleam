@@ -1888,6 +1888,11 @@ impl TypedExpr {
             | TypedExpr::Invalid { .. } => false,
         }
     }
+
+    #[must_use]
+    pub fn is_call(&self) -> bool {
+        matches!(self, TypedExpr::Call { .. })
+    }
 }
 
 /// Checks that two slices have the same number of item and that the given
