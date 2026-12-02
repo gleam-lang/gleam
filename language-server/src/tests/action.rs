@@ -10184,6 +10184,19 @@ pub fn main() {
 }
 
 #[test]
+fn convert_to_pipe_of_a_record_access_does_add_outer_braces() {
+    assert_code_action!(
+        CONVERT_TO_PIPE,
+        "
+pub fn main() {
+  wibble(waa).wobble
+}
+",
+        find_position_of("wibble").to_selection()
+    );
+}
+
+#[test]
 fn convert_to_pipe_with_comparison_adds_braces() {
     assert_code_action!(
         CONVERT_TO_PIPE,

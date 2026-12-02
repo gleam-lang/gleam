@@ -474,6 +474,10 @@
   an opaque type in a constant defined in a different module.
   ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
 
+- Fixed a bug where the language server would generate invalid code when
+  applying the "convert to pipe" code action to a record field access.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
 - Fixed a typo in a compiler error message for missing type arguments.
   ([Tomas Vemola](https://github.com/vemolista))
 
