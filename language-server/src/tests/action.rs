@@ -10162,6 +10162,19 @@ pub fn main() {
 }
 
 #[test]
+fn convert_to_pipe_deep_inside_record_access_does_not_add_outer_braces() {
+    assert_code_action!(
+        CONVERT_TO_PIPE,
+        "
+pub fn main() {
+  wibble(woo(waa)).field
+}
+",
+        find_position_of("waa").to_selection()
+    );
+}
+
+#[test]
 fn convert_to_pipe_on_the_left_of_binop_does_add_outer_braces() {
     assert_code_action!(
         CONVERT_TO_PIPE,
@@ -10171,6 +10184,32 @@ pub fn main() {
 }
 ",
         find_position_of("wibble").to_selection()
+    );
+}
+
+#[test]
+fn convert_to_pipe_deep_on_the_left_of_binop_does_not_add_outer_braces() {
+    assert_code_action!(
+        CONVERT_TO_PIPE,
+        "
+pub fn main() {
+  wibble(woo(waa)) * 1
+}
+",
+        find_position_of("waa").to_selection()
+    );
+}
+
+#[test]
+fn convert_to_pipe_deep_on_the_right_of_binop_does_not_add_outer_braces() {
+    assert_code_action!(
+        CONVERT_TO_PIPE,
+        "
+pub fn main() {
+  1 * wibble(woo(waa))
+}
+",
+        find_position_of("waa").to_selection()
     );
 }
 
