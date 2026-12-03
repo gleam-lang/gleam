@@ -5175,6 +5175,58 @@ const zero = Result(0, None)
     );
 }
 
+#[test]
+fn test_unqualified_to_qualified_value_import_hovering_import() {
+    let src = "import option.{type Option, Some}
+
+pub fn go() -> Option(Int) {
+  Some(1)
+}";
+    assert_code_action!(
+        "Remove unqualified import of Some",
+        TestProject::for_source(src)
+            .add_hex_module("option", "pub type Option(a) { Some(a) None }"),
+        find_position_of("Some").to_selection()
+    );
+}
+
+#[test]
+fn test_unqualified_to_qualified_type_import_hovering_import() {
+    let src = "import option.{type Option, None}
+
+pub fn go() -> Option(a) {
+  None
+}";
+    assert_code_action!(
+        "Remove unqualified import of Option",
+        TestProject::for_source(src)
+            .add_hex_module("option", "pub type Option(a) { Some(a) None }"),
+        find_position_of("type Option").to_selection()
+    );
+}
+
+#[test]
+fn test_unqualified_to_qualified_unused_value_import_hovering_import() {
+    let src = "import option.{Some}";
+    assert_code_action!(
+        "Remove unqualified import of Some",
+        TestProject::for_source(src)
+            .add_hex_module("option", "pub type Option(a) { Some(a) None }"),
+        find_position_of("Some").to_selection()
+    );
+}
+
+#[test]
+fn test_unqualified_to_qualified_unused_type_import_hovering_import() {
+    let src = "import option.{type Option}";
+    assert_code_action!(
+        "Remove unqualified import of Option",
+        TestProject::for_source(src)
+            .add_hex_module("option", "pub type Option(a) { Some(a) None }"),
+        find_position_of("type Option").to_selection()
+    );
+}
+
 /* TODO: implement qualified unused location
 #[test]
 fn test_remove_unused_qualified_action() {

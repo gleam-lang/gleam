@@ -414,6 +414,30 @@
 
   ([Oscar Stevens](https://github.com/ostev))
 
+- The language server now offers to remove an unqualified import when hovering
+  over the import. For example:
+
+  ```gleam
+  import gleam/option.{type Option, Some}
+                         // ^^^^^^ Trigger "Remove unqualified import of Option" here
+
+  pub fn wibble() -> Option(Int) {
+    Some(1)
+  }
+  ```
+
+  becomes
+
+  ```gleam
+  import gleam/option.{Some}
+
+  pub fn wibble() -> option.Option(Int) {
+    Some(1)
+  }
+  ```
+
+  ([0xda157](https://github.com/0xda157))
+
 ### Formatter
 
 - The formatter now inserts `todo`s after comments in an empty function body,

@@ -2418,6 +2418,9 @@ struct UnqualifiedToQualifiedImportFirstPass<'a> {
     params: &'a CodeActionParams,
     line_numbers: &'a LineNumbers,
     unqualified_constructor: Option<UnqualifiedConstructor<'a>>,
+    /// If we are using this code action while over an import, we want to
+    /// provide a different title.
+    hovering_import: bool,
 }
 
 impl<'a> UnqualifiedToQualifiedImportFirstPass<'a> {
@@ -2431,6 +2434,7 @@ impl<'a> UnqualifiedToQualifiedImportFirstPass<'a> {
             params,
             line_numbers,
             unqualified_constructor: None,
+            hovering_import: false,
         }
     }
 
@@ -2486,6 +2490,48 @@ impl<'a> UnqualifiedToQualifiedImportFirstPass<'a> {
 }
 
 impl<'ast> ast::visit::Visit<'ast> for UnqualifiedToQualifiedImportFirstPass<'ast> {
+    fn visit_typed_import(&mut self, import: &'ast ast::TypedImport) {
+        if !within(
+            self.params.range,
+            src_span_to_lsp_range(import.location, self.line_numbers),
+        ) {
+            return;
+        }
+
+        for value_import in import.unqualified_values.iter() {
+            if let Some(used_name) = import.used_name()
+                && within(
+                    self.params.range,
+                    src_span_to_lsp_range(value_import.location, self.line_numbers),
+                )
+            {
+                self.unqualified_constructor = Some(UnqualifiedConstructor {
+                    constructor: value_import,
+                    module_name: used_name,
+                    layer: ast::Layer::Value,
+                });
+                self.hovering_import = true;
+                return;
+            }
+        }
+        for type_import in import.unqualified_types.iter() {
+            if let Some(used_name) = import.used_name()
+                && within(
+                    self.params.range,
+                    src_span_to_lsp_range(type_import.location, self.line_numbers),
+                )
+            {
+                self.unqualified_constructor = Some(UnqualifiedConstructor {
+                    constructor: type_import,
+                    module_name: used_name,
+                    layer: ast::Layer::Type,
+                });
+                self.hovering_import = true;
+                return;
+            }
+        }
+    }
+
     fn visit_type_ast_constructor(
         &mut self,
         location: &'ast SrcSpan,
@@ -2634,6 +2680,9 @@ struct UnqualifiedToQualifiedImportSecondPass<'a> {
     params: &'a CodeActionParams,
     edits: TextEdits<'a>,
     unqualified_constructor: UnqualifiedConstructor<'a>,
+    /// If we are using this code action while over an import, we want to
+    /// provide a different title.
+    hovering_import: bool,
 }
 
 impl<'a> UnqualifiedToQualifiedImportSecondPass<'a> {
@@ -2642,12 +2691,14 @@ impl<'a> UnqualifiedToQualifiedImportSecondPass<'a> {
         params: &'a CodeActionParams,
         line_numbers: &'a LineNumbers,
         unqualified_constructor: UnqualifiedConstructor<'a>,
+        hovering_import: bool,
     ) -> Self {
         Self {
             module,
             params,
             edits: TextEdits::new(line_numbers),
             unqualified_constructor,
+            hovering_import,
         }
     }
 
@@ -2669,26 +2720,36 @@ impl<'a> UnqualifiedToQualifiedImportSecondPass<'a> {
 
     pub fn code_actions(mut self) -> Vec<CodeAction> {
         self.visit_typed_module(&self.module.ast);
+        self.edit_import();
+
         if self.edits.edits.is_empty() {
             return vec![];
         }
-        self.edit_import();
+
         let mut action = Vec::with_capacity(1);
+
         let UnqualifiedConstructor {
             module_name,
             constructor,
             ..
         } = self.unqualified_constructor;
-        CodeActionBuilder::new(&format!(
-            "Qualify {} as {}.{}",
-            constructor.used_name(),
-            module_name,
-            constructor.name,
-        ))
-        .kind(CodeActionKind::Refactor)
-        .changes(self.params.text_document.uri.clone(), self.edits.edits)
-        .preferred(false)
-        .push_to(&mut action);
+
+        let title = match self.hovering_import {
+            true => format!("Remove unqualified import of {}", constructor.used_name()),
+            false => format!(
+                "Qualify {} as {}.{}",
+                constructor.used_name(),
+                module_name,
+                constructor.name,
+            ),
+        };
+
+        CodeActionBuilder::new(&title)
+            .kind(CodeActionKind::Refactor)
+            .changes(self.params.text_document.uri.clone(), self.edits.edits)
+            .preferred(false)
+            .push_to(&mut action);
+
         action
     }
 
@@ -2868,6 +2929,7 @@ pub fn code_action_convert_unqualified_constructor_to_qualified(
         params,
         line_numbers,
         unqualified_constructor,
+        first_pass.hovering_import,
     );
     let new_actions = second_pass.code_actions();
     actions.extend(new_actions);
