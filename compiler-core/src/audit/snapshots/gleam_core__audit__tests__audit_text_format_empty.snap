@@ -1,0 +1,5 @@
+---
+source: compiler-core/src/audit/tests.rs
+expression: "Audit { packages: vec![] }.as_output(AuditOutputFormat::Text)"
+---
+No security advisories or retirements found for this package.

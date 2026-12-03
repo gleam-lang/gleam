@@ -133,6 +133,13 @@ impl Audit {
             out.push('\n');
         }
 
+        // If there is nothing to show then include a reassuring message
+        // as no output at all could leave the user unsure if the audit
+        // has been performed successfully.
+        if out.is_empty() {
+            out.push_str("No security advisories or retirements found for this package.");
+        }
+
         out
     }
 
