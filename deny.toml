@@ -29,6 +29,14 @@ intended to be constant-time
 FIX-DEADLINE: 2027-01-29
 """
 
+[[advisories.ignore]]
+id = "RUSTSEC-2026-0620"
+reason = """
+curve25519-dalek (used by age): Correctness bug
+
+FIX-DEADLINE: 2027-02-03
+"""
+
 # https://embarkstudios.github.io/cargo-deny/checks/licenses/cfg.html
 [licenses]
 allow = [
