@@ -58,19 +58,16 @@ impl Manifest {
             requirements,
         } in packages.iter().sorted_by(|a, b| a.name.cmp(&b.name))
         {
-            buffer.push_str(r#"  {"#);
-            buffer.push_str(r#" name = ""#);
-            buffer.push_str(name);
-            buffer.push_str(r#"", version = ""#);
-            buffer.push_str(&version.to_string());
-            buffer.push_str(r#"", build_tools = ["#);
+            buffer.push_str("  { name = ");
+            push_toml_string(&mut buffer, name);
+            buffer.push_str(", version = ");
+            push_toml_string(&mut buffer, &version.to_string());
+            buffer.push_str(", build_tools = [");
             for (i, tool) in build_tools.iter().enumerate() {
                 if i != 0 {
                     buffer.push_str(", ");
                 }
-                buffer.push('"');
-                buffer.push_str(tool);
-                buffer.push('"');
+                push_toml_string(&mut buffer, tool);
             }
 
             buffer.push_str("], requirements = [");
@@ -78,16 +75,13 @@ impl Manifest {
                 if i != 0 {
                     buffer.push_str(", ");
                 }
-                buffer.push('"');
-                buffer.push_str(package);
-                buffer.push('"');
+                push_toml_string(&mut buffer, package);
             }
             buffer.push(']');
 
             if let Some(app) = otp_app {
-                buffer.push_str(", otp_app = \"");
-                buffer.push_str(app);
-                buffer.push('"');
+                buffer.push_str(", otp_app = ");
+                push_toml_string(&mut buffer, app);
             }
 
             match source {
@@ -97,21 +91,21 @@ impl Manifest {
                     buffer.push('"');
                 }
                 ManifestPackageSource::Git { repo, commit, path } => {
-                    buffer.push_str(r#", source = "git", repo = ""#);
-                    buffer.push_str(repo);
-                    buffer.push_str(r#"", commit = ""#);
-                    buffer.push_str(commit);
-                    buffer.push('"');
+                    buffer.push_str(r#", source = "git", repo = "#);
+                    push_toml_string(&mut buffer, repo);
+                    buffer.push_str(", commit = ");
+                    push_toml_string(&mut buffer, commit);
                     if let Some(path) = path {
-                        buffer.push_str(r#", path = ""#);
-                        buffer.push_str(&path.as_str().replace('\\', "/"));
-                        buffer.push('"');
+                        buffer.push_str(", path = ");
+                        push_toml_string(&mut buffer, &path.as_str().replace('\\', "/"));
                     }
                 }
                 ManifestPackageSource::Local { path } => {
-                    buffer.push_str(r#", source = "local", path = ""#);
-                    buffer.push_str(&make_relative(root_path, path).as_str().replace('\\', "/"));
-                    buffer.push('"');
+                    buffer.push_str(r#", source = "local", path = "#);
+                    push_toml_string(
+                        &mut buffer,
+                        &make_relative(root_path, path).as_str().replace('\\', "/"),
+                    );
                 }
             }
 
@@ -130,6 +124,10 @@ impl Manifest {
 
         buffer
     }
+}
+
+fn push_toml_string(buffer: &mut String, value: &str) {
+    buffer.push_str(&toml::Value::String(value.into()).to_string());
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -480,6 +478,26 @@ packages = [
 [requirements]
 "#
         );
+    }
+
+    #[test]
+    fn manifest_toml_escapes_strings() {
+        let manifest = Manifest {
+            requirements: HashMap::new(),
+            packages: vec![ManifestPackage {
+                name: "wibble".into(),
+                version: Version::new(1, 0, 0),
+                build_tools: ["wob\"ble".into(), "wub\\".into(), "line\nbreak".into()].into(),
+                otp_app: Some("wibble".into()),
+                requirements: vec![],
+                source: ManifestPackageSource::Hex {
+                    outer_checksum: Base16Checksum(vec![1, 22]),
+                },
+            }],
+        };
+
+        let parsed: Manifest = toml::from_str(&manifest.to_toml(HOME.into())).unwrap();
+        assert_eq!(parsed.packages, manifest.packages);
     }
 
     #[cfg(windows)]
