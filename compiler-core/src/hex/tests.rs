@@ -326,6 +326,19 @@ fn read_release_meta_reports_missing_metadata() {
 }
 
 #[test]
+fn read_release_meta_rejects_oversized_metadata() {
+    let fs = InMemoryFileSystem::new();
+    let package = cache_tarball(
+        &fs,
+        &tarball(&[("metadata.config", &vec![b' '; 1024 * 1024 + 1])]),
+    );
+    let downloader = downloader(&fs, TarballHttpClient::new(vec![]), None);
+
+    let error = futures::executor::block_on(downloader.read_release_meta(&package)).unwrap_err();
+    insta::assert_snapshot!(insta::internals::AutoName, error.pretty_string());
+}
+
+#[test]
 fn read_release_meta_authenticates_with_api_key() {
     let fs = InMemoryFileSystem::new();
     let http = TarballHttpClient::new(tarball(&[("metadata.config", METADATA)]));
