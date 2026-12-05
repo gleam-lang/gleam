@@ -1487,6 +1487,69 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                     type_,
                 }
             }
+            BitArraySize::QualifiedVariable {
+                location,
+                module,
+                module_location,
+                name,
+                ..
+            } => {
+                // A qualified name can't be bound earlier in this pattern, so
+                // unlike `Variable` we go straight to the imported module.
+                let constructor = self
+                    .environment
+                    .get_value_constructor(Some(&module), &name)
+                    .map_err(|error| {
+                        convert_get_value_constructor_error(error, location, Some(module_location))
+                    })?
+                    .clone();
+
+                match &constructor.variant {
+                    ValueConstructorVariant::LocalVariable { .. } => (),
+                    ValueConstructorVariant::ModuleConstant {
+                        name: canonical,
+                        module: defining_module,
+                        ..
+                    }
+                    | ValueConstructorVariant::ModuleFn {
+                        name: canonical,
+                        module: defining_module,
+                        ..
+                    }
+                    | ValueConstructorVariant::Record {
+                        name: canonical,
+                        module: defining_module,
+                        ..
+                    } => self.environment.references.register_value_reference(
+                        defining_module.clone(),
+                        canonical.clone(),
+                        &name,
+                        // The `.name` part, matching how `module.value`
+                        // expressions register their reference.
+                        SrcSpan::new(module_location.end, location.end),
+                        ReferenceKind::Qualified {
+                            module_alias: module.clone(),
+                            module_location,
+                        },
+                    ),
+                }
+
+                let type_ = self.environment.instantiate(
+                    constructor.type_.clone(),
+                    &mut hashmap![],
+                    self.hydrator,
+                );
+                self.unify_types(int(), type_.clone(), location);
+
+                BitArraySize::QualifiedVariable {
+                    location,
+                    module,
+                    module_location,
+                    name,
+                    constructor: Some(Box::new(constructor)),
+                    type_,
+                }
+            }
             BitArraySize::BinaryOperator {
                 location,
                 operator,
@@ -1583,7 +1646,9 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
             return;
         };
         match size {
-            BitArraySize::Int { .. } | BitArraySize::Variable { .. } => (),
+            BitArraySize::Int { .. }
+            | BitArraySize::Variable { .. }
+            | BitArraySize::QualifiedVariable { .. } => (),
             BitArraySize::BinaryOperator { location, .. }
             | BitArraySize::Block { location, .. } => {
                 self.track_feature_usage(FeatureKind::ExpressionInSegmentSize, *location);

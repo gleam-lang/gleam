@@ -1507,6 +1507,7 @@ pub trait PatternFolder {
             BitArraySize::Variable { location, name, .. } => {
                 self.fold_bit_array_size_variable(location, name)
             }
+            size @ BitArraySize::QualifiedVariable { .. } => size,
             BitArraySize::BinaryOperator {
                 location,
                 operator,
