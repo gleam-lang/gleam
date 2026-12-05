@@ -346,6 +346,12 @@ impl Downloader {
             return Err(ReleaseMetaError::MissingMetadata);
         };
 
+        // Same limit as hex_core's MAX_METADATA_SIZE.
+        const MAX_METADATA_SIZE: u64 = 1024 * 1024;
+        if file.size() > MAX_METADATA_SIZE {
+            return Err(ReleaseMetaError::MetadataTooLarge);
+        }
+
         let mut config = Vec::new();
         let _ = file.read_to_end(&mut config)?;
         Ok(config)
@@ -428,6 +434,7 @@ const BUILD_TOOL_FILES: [(&str, &str); 3] = [
 enum ReleaseMetaError {
     Tar(String),
     MissingMetadata,
+    MetadataTooLarge,
     Parse(erlang_consult::Error),
     InvalidApp,
     InvalidBuildTools,
@@ -438,6 +445,7 @@ impl std::fmt::Display for ReleaseMetaError {
         match self {
             Self::Tar(error) => f.write_str(error),
             Self::MissingMetadata => f.write_str("Unable to locate Hex package metadata.config"),
+            Self::MetadataTooLarge => f.write_str("Hex package metadata.config is too large"),
             Self::Parse(error) => {
                 write!(f, "Unable to parse Hex package metadata.config: {error}")
             }
@@ -522,4 +530,3 @@ fn guess_build_tools(files: &[Term]) -> Vec<EcoString> {
         .map(EcoString::from)
         .collect()
 }
-
