@@ -519,6 +519,10 @@
   extract a whole pipeline step when only one of its arguments was selected.
   ([Michał Fox](https://github.com/dualfroz))
 
+- Fixed a bug where the compiler would crash due to a broken symlink when
+  renaming a project directory.
+  ([Rafael Epplée](https://github.com/raffomania))
+
 ## v1.19.2 - 2026-10-12
 
 ### Bug fixes
