@@ -6,7 +6,7 @@ expression: "./cases/javascript_empty"
 <.cache binary>
 
 //// javascript_empty/_gleam_artefacts/empty.cache_meta
-<29 byte binary>
+<38 byte binary>
 
 //// javascript_empty/empty.mjs
 export {}
