@@ -2155,6 +2155,8 @@ where
             constructor,
             type_,
         } => v.visit_typed_bit_array_size_variable(location, name, constructor, type_),
+        // TODO(#5607): add a visitor hook so hover/rename work on qualified sizes.
+        BitArraySize::QualifiedVariable { .. } => {}
         BitArraySize::BinaryOperator { left, right, .. } => {
             v.visit_typed_pattern_bit_array_size(left);
             v.visit_typed_pattern_bit_array_size(right);

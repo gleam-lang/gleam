@@ -4176,6 +4176,12 @@ fn bit_array_size(
                 unit,
             }
         }
+        // TODO(#5607): the JS backend prints `OutsideVariable` as a bare local
+        // name, but a qualified constant needs `$module.name`.
+        BitArraySize::QualifiedVariable { name, .. } => ReadSize::VariableBits {
+            variable: Box::new(VariableUsage::OutsideVariable(name.clone())),
+            unit,
+        },
         BitArraySize::BinaryOperator {
             operator,
             left,

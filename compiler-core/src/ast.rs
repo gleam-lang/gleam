@@ -3021,6 +3021,15 @@ pub enum BitArraySize<Type> {
         type_: Type,
     },
 
+    QualifiedVariable {
+        location: SrcSpan,
+        module: EcoString,
+        module_location: SrcSpan,
+        name: EcoString,
+        constructor: Option<Box<ValueConstructor>>,
+        type_: Type,
+    },
+
     BinaryOperator {
         location: SrcSpan,
         operator: IntOperator,
@@ -3068,6 +3077,7 @@ impl<T> BitArraySize<T> {
         match self {
             BitArraySize::Int { location, .. }
             | BitArraySize::Variable { location, .. }
+            | BitArraySize::QualifiedVariable { location, .. }
             | BitArraySize::BinaryOperator { location, .. }
             | BitArraySize::Block { location, .. } => *location,
         }
@@ -3082,7 +3092,9 @@ impl<T> BitArraySize<T> {
         match self {
             BitArraySize::Int { int_value, .. } => Some(int_value.clone()),
             BitArraySize::Block { inner, .. } => inner.compile_time_number(),
-            BitArraySize::Variable { .. } | BitArraySize::BinaryOperator { .. } => None,
+            BitArraySize::Variable { .. }
+            | BitArraySize::QualifiedVariable { .. }
+            | BitArraySize::BinaryOperator { .. } => None,
         }
     }
 
@@ -3100,6 +3112,16 @@ impl<T> BitArraySize<T> {
                 },
             ) => name == other_name,
             (BitArraySize::Variable { .. }, _) => false,
+
+            (
+                BitArraySize::QualifiedVariable { module, name, .. },
+                BitArraySize::QualifiedVariable {
+                    module: other_module,
+                    name: other_name,
+                    ..
+                },
+            ) => module == other_module && name == other_name,
+            (BitArraySize::QualifiedVariable { .. }, _) => false,
 
             (
                 BitArraySize::BinaryOperator {
