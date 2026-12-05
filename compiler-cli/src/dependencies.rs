@@ -1784,7 +1784,7 @@ fn hex_manifest_package(
     }
 }
 
-struct HttpPackageFetcher {
+pub struct HttpPackageFetcher {
     runtime_cache: RefCell<HashMap<String, Rc<hexpm::Package>>>,
     runtime: tokio::runtime::Handle,
     http: HttpClient,
