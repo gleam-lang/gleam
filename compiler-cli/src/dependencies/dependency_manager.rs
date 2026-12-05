@@ -46,10 +46,6 @@ pub fn ensure_packages_exist_locally(manifest: &Manifest, packages: &[EcoString]
     Ok(())
 }
 
-fn missing_hex_metadata(package: &ManifestPackage) -> bool {
-    package.is_hex() && package.otp_app.is_none()
-}
-
 pub struct DependencyManagerConfig {
     // If `Yes` we read the manifest from disc. If not set then we ignore any
     // manifest which will result in the latest versions of the dependency
@@ -104,9 +100,10 @@ where
         // If there's no manifest then the only thing we can do is attempt to update the versions.
         if !paths.manifest().exists() {
             tracing::debug!("manifest_not_present");
-            let manifest = self.perform_version_resolution(paths, config, None, Vec::new())?;
+            let (manifest, packages_needing_metadata) =
+                self.perform_version_resolution(paths, config, None, None, Vec::new())?;
             ensure_packages_exist_locally(&manifest, &packages_to_update)?;
-            return Ok(Resolved::all_added(manifest));
+            return Ok(Resolved::all_added(manifest, packages_needing_metadata));
         }
 
         let existing_manifest = read_manifest_from_disc(paths)?;
@@ -139,16 +136,18 @@ where
         };
 
         tracing::debug!("manifest_outdated");
-        let new_manifest = self.perform_version_resolution(
+        let (new_manifest, packages_needing_metadata) = self.perform_version_resolution(
             paths,
             config,
             manifest_for_resolver,
+            Some(&existing_manifest),
             packages_to_update,
         )?;
         Ok(Resolved {
             package_changes: PackageChanges::between_manifests(&existing_manifest, &new_manifest),
             manifest: new_manifest,
             requirements_changed,
+            packages_needing_metadata,
         })
     }
 
@@ -252,17 +251,6 @@ where
 
         // Determine what versions we need
         let mut resolved = self.resolve_versions(paths, &config, packages_to_update)?;
-        let packages_needing_metadata: HashSet<EcoString> = if resolved.any_changes() {
-            resolved
-                .manifest
-                .packages
-                .iter()
-                .filter(|package| missing_hex_metadata(package))
-                .map(|package| package.name.clone())
-                .collect()
-        } else {
-            HashSet::new()
-        };
         let local = LocalPackages::read_from_disc(paths)?;
 
         let missing_packages = local.missing_local_packages(&resolved.manifest, &project_name);
@@ -282,12 +270,12 @@ where
         let num_to_download = missing_git_packages.len() + missing_hex_names.len();
         let downloader = hex_downloader(paths);
 
-        if !packages_needing_metadata.is_empty() {
+        if !resolved.packages_needing_metadata.is_empty() {
             self.fetch_hex_metadata(
                 runtime,
                 &downloader,
                 &mut resolved.manifest.packages,
-                &packages_needing_metadata,
+                &resolved.packages_needing_metadata,
             )?;
         }
 
@@ -375,15 +363,16 @@ where
         &self,
         project_paths: &ProjectPaths,
         config: &PackageConfig,
-        manifest: Option<&Manifest>,
+        locked_manifest: Option<&Manifest>,
+        existing_manifest: Option<&Manifest>,
         packages_to_update: Vec<EcoString>,
-    ) -> Result<Manifest, Error> {
+    ) -> Result<(Manifest, HashSet<EcoString>), Error> {
         self.telemetry.resolving_package_versions();
         let dependencies = config.dependencies_for(self.mode)?;
-        let mut locked = config.locked(manifest)?;
+        let mut locked = config.locked(locked_manifest)?;
 
         if !packages_to_update.is_empty() {
-            unlock_packages(&mut locked, &packages_to_update, manifest)?;
+            unlock_packages(&mut locked, &packages_to_update, locked_manifest)?;
         }
 
         // Packages which are provided directly instead of downloaded from hex
@@ -408,7 +397,7 @@ where
                     // hash for it, we want to use that hash rather than pulling
                     // the latest commit.
                     let ref_to_use = if locked.contains_key(&name)
-                        && let Some(manifest) = manifest
+                        && let Some(manifest) = locked_manifest
                         && let Some(package) = manifest
                             .packages
                             .iter()
@@ -453,7 +442,7 @@ where
         let mut verified_releases =
             verified_releases(&self.package_fetcher, &resolved, &provided_packages)?;
 
-        let existing_packages: HashMap<&str, &ManifestPackage> = manifest
+        let existing_packages: HashMap<&str, &ManifestPackage> = existing_manifest
             .map(|manifest| {
                 manifest
                     .packages
@@ -463,6 +452,7 @@ where
             })
             .unwrap_or_default();
 
+        let mut packages_needing_metadata = HashSet::new();
         let packages = resolved
             .into_keys()
             .map(|name| match provided_packages.get(name.as_str()) {
@@ -474,8 +464,7 @@ where
                     match existing_packages.get(name.as_str()) {
                         Some(existing)
                             if existing.version == release.version
-                                && existing.source == release.source
-                                && !missing_hex_metadata(existing) =>
+                                && existing.source == release.source =>
                         {
                             ManifestPackage {
                                 otp_app: existing.otp_app.clone(),
@@ -483,7 +472,10 @@ where
                                 ..release
                             }
                         }
-                        _ => release,
+                        _ => {
+                            let _ = packages_needing_metadata.insert(EcoString::from(name));
+                            release
+                        }
                     }
                 }
             })
@@ -494,6 +486,6 @@ where
             requirements: config.all_direct_dependencies()?,
         };
 
-        Ok(manifest)
+        Ok((manifest, packages_needing_metadata))
     }
 }
