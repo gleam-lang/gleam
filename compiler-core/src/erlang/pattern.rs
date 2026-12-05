@@ -361,6 +361,22 @@ impl<'a, 'generator, 'module> PatternGenerator<'a, 'generator, 'module> {
                 }
             },
 
+            // A qualified size can only be a module constant, so its value is
+            // inlined just like an unqualified constant above.
+            BitArraySize::QualifiedVariable { constructor, .. } => {
+                let constructor = constructor
+                    .as_ref()
+                    .expect("qualified variable with no constructor");
+                match &constructor.variant {
+                    ValueConstructorVariant::ModuleConstant { literal, .. } => {
+                        self.generator.inlined_constant(builder, literal);
+                    }
+                    ValueConstructorVariant::LocalVariable { .. }
+                    | ValueConstructorVariant::ModuleFn { .. }
+                    | ValueConstructorVariant::Record { .. } => panic!("invalid segment"),
+                }
+            }
+
             BitArraySize::BinaryOperator {
                 operator,
                 left,
