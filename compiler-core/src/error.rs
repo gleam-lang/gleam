@@ -78,7 +78,7 @@ pub struct DefinedModuleOrigin {
 }
 
 /// A module for which type checking failed.
-#[derive(Debug, Eq, PartialEq, Clone)]
+#[derive(Debug, Clone)]
 pub struct FailedModule {
     pub path: Utf8PathBuf,
     pub src: EcoString,
@@ -124,7 +124,7 @@ impl SkipReason {
     }
 }
 
-#[derive(Debug, Eq, PartialEq, Clone)]
+#[derive(Debug, Clone)]
 pub enum Error {
     Parse {
         path: Utf8PathBuf,
@@ -565,7 +565,7 @@ pub enum ShellCommandFailureReason {
     ShellCommandError(String),
 }
 
-#[derive(Debug, Eq, PartialEq, Clone)]
+#[derive(Debug, Clone)]
 pub enum DependencyResolutionFailureReason {
     ErrorRetrievingDependencies {
         /// The package whose dependencies couldn't be retrieved.
@@ -2600,14 +2600,20 @@ because dependency `{package}` is not a Hex dependency.",
                 package,
                 build_tools,
             } => {
+                let used_build_tools = if build_tools.is_empty() {
+                    String::new()
+                } else {
+                    format!(" It uses {}.", build_tools.iter().join(", "))
+                };
+
                 let text = wrap_format!(
                     "The package `{}` cannot be built as it does not use \
-a build tool supported by Gleam. It uses {:?}.
+a build tool supported by Gleam.{}
 
 If you would like us to support this package please let us know by opening an \
 issue in our tracker: https://github.com/gleam-lang/gleam/issues",
                     package,
-                    build_tools
+                    used_build_tools
                 );
                 vec![Diagnostic {
                     title: "Unsupported build tool".into(),
@@ -2993,7 +2999,15 @@ not be found in the Hex package repository."
             Error::UnsupportedBuildTool {
                 package,
                 build_tools,
-            } => eco_format!("The package {package} uses unsupported build tools {build_tools:?}"),
+            } => {
+                let used_build_tools = if build_tools.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {}", build_tools.iter().join(", "))
+                };
+
+                eco_format!("The package {package} uses unsupported build tools{used_build_tools}.",)
+            }
             Error::FailedToOpenDocs { path, error } => {
                 eco_format!("Opening docs at {path} failed: {error}")
             }
