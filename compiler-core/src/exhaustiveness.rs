@@ -1960,7 +1960,7 @@ impl Offset {
                 VariableUsage::PatternSegment(segment_name, read_action) => {
                     references.push((segment_name, read_action));
                 }
-                VariableUsage::OutsideVariable(..) => {}
+                VariableUsage::OutsideVariable(..) | VariableUsage::ModuleConstant { .. } => {}
             }
         }
 
@@ -2058,7 +2058,7 @@ impl ReadSize {
                 VariableUsage::PatternSegment(segment_value, read_action) => {
                     references.push((segment_value, read_action));
                 }
-                VariableUsage::OutsideVariable(..) => (),
+                VariableUsage::OutsideVariable(..) | VariableUsage::ModuleConstant { .. } => (),
             },
 
             ReadSize::BinaryOperator { left, right, .. } => {
@@ -2075,7 +2075,7 @@ impl ReadSize {
             ReadSize::ConstantBits(value) => *value < BigInt::ZERO,
             ReadSize::VariableBits { variable, .. } => match variable.as_ref() {
                 VariableUsage::PatternSegment(_, read_action) => read_action.signed,
-                VariableUsage::OutsideVariable(_) => true,
+                VariableUsage::OutsideVariable(_) | VariableUsage::ModuleConstant { .. } => true,
             },
             ReadSize::BinaryOperator {
                 left,
@@ -2098,12 +2098,16 @@ pub enum VariableUsage {
     PatternSegment(EcoString, ReadAction),
     /// A variable defined somewhere else
     OutsideVariable(EcoString),
+    /// A constant from another module, referenced as `module.name`.
+    ModuleConstant { module: EcoString, name: EcoString },
 }
 
 impl VariableUsage {
     pub fn name(&self) -> &EcoString {
         match self {
-            VariableUsage::PatternSegment(name, _) | VariableUsage::OutsideVariable(name) => name,
+            VariableUsage::PatternSegment(name, _)
+            | VariableUsage::OutsideVariable(name)
+            | VariableUsage::ModuleConstant { name, .. } => name,
         }
     }
 }
@@ -4176,6 +4180,13 @@ fn bit_array_size(
                 unit,
             }
         }
+        BitArraySize::QualifiedVariable { module, name, .. } => ReadSize::VariableBits {
+            variable: Box::new(VariableUsage::ModuleConstant {
+                module: module.clone(),
+                name: name.clone(),
+            }),
+            unit,
+        },
         BitArraySize::BinaryOperator {
             operator,
             left,
