@@ -620,3 +620,19 @@ pub fn main() {
 "
     )
 }
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn bit_array_size_qualified_constant() {
+    assert_erl!(
+        ("thepackage", "wibble", "pub const size = 2"),
+        "
+import wibble
+
+pub fn main(data) {
+  let assert <<x:size(wibble.size * 8), rest:bits>> = data
+  #(x, rest)
+}
+"
+    );
+}
