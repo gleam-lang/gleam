@@ -391,7 +391,7 @@ pub struct Error {
     pub error: ErrorType,
 }
 
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Debug, Clone)]
 pub enum ErrorType {
     ConflictingEndiannessOptions {
         existing_endianness: EcoString,

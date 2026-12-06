@@ -1042,11 +1042,10 @@ fn prevent_publish_local_dependency() {
         dependencies: [("provided".into(), Requirement::path("./path/to/package"))].into(),
         ..PackageConfig::default()
     };
-    assert_eq!(
-        metadata_config(&config, &HashMap::new(), &[], &[]),
-        Err(Error::PublishNonHexDependencies {
-            package: "provided".into()
-        })
+    let result = metadata_config(&config, &HashMap::new(), &[], &[]);
+    insta::assert_snapshot!(
+        insta::internals::AutoName,
+        result.unwrap_err().pretty_string()
     );
 }
 
@@ -1060,11 +1059,10 @@ fn prevent_publish_git_dependency() {
         .into(),
         ..PackageConfig::default()
     };
-    assert_eq!(
-        metadata_config(&config, &HashMap::new(), &[], &[]),
-        Err(Error::PublishNonHexDependencies {
-            package: "provided".into()
-        })
+    let result = metadata_config(&config, &HashMap::new(), &[], &[]);
+    insta::assert_snapshot!(
+        insta::internals::AutoName,
+        result.unwrap_err().pretty_string()
     );
 }
 

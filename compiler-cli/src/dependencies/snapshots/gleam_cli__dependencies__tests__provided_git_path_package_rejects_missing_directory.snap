@@ -1,0 +1,7 @@
+---
+source: compiler-cli/src/dependencies/tests.rs
+expression: result.unwrap_err().pretty_string()
+---
+error: Git dependency path not found
+
+The path `../missing` does not exist in the git repository `https://github.com/gleam-lang/wibble.git` for package `missing`.
