@@ -1,0 +1,26 @@
+---
+source: compiler-core/src/type_/tests/errors.rs
+expression: "\nimport wibble\n\npub fn main(data) {\n  let assert <<x:size(wibble.length)>> = data\n  x\n}\n"
+---
+----- SOURCE CODE
+-- wibble.gleam
+pub const size = 2
+
+-- main.gleam
+
+import wibble
+
+pub fn main(data) {
+  let assert <<x:size(wibble.length)>> = data
+  x
+}
+
+
+----- ERROR
+error: Unknown module value
+  ┌─ /src/one/two.gleam:5:23
+  │
+5 │   let assert <<x:size(wibble.length)>> = data
+  │                       ^^^^^^^^^^^^^ Did you mean `size`?
+
+The module `wibble` does not have a `length` value.

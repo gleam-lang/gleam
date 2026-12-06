@@ -1,0 +1,31 @@
+---
+source: compiler-core/src/type_/tests/exhaustiveness.rs
+expression: "import wibble\n\npub fn main() {\n  let bit_array = <<>>\n  case bit_array {\n    <<a:size(wibble.size), _:size(16)>> -> a\n    <<_:size(wibble.size), b:size(8)-unit(2)>> -> b\n    _ -> 2\n  }\n}"
+---
+----- SOURCE CODE
+-- wibble.gleam
+pub const size = 3
+
+-- main.gleam
+import wibble
+
+pub fn main() {
+  let bit_array = <<>>
+  case bit_array {
+    <<a:size(wibble.size), _:size(16)>> -> a
+    <<_:size(wibble.size), b:size(8)-unit(2)>> -> b
+    _ -> 2
+  }
+}
+
+----- WARNING
+warning: Unreachable pattern
+  ┌─ /src/warning/wrn.gleam:7:5
+  │
+7 │     <<_:size(wibble.size), b:size(8)-unit(2)>> -> b
+  │     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+This pattern cannot be reached as a previous pattern matches the same
+values.
+
+Hint: It can be safely removed.

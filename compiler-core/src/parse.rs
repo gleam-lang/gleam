@@ -4149,6 +4149,32 @@ where
 
     fn parse_bit_array_size_unit(&mut self) -> Result<BitArraySize<()>, ParseError> {
         match self.token0.take() {
+            // `module.name`: a constant from another module. This arm comes
+            // first so the plain `Name` arm below doesn't swallow the module.
+            Some((start, Token::Name { name: module }, module_end))
+                if self.peek_token1() == Some(&Token::Dot) =>
+            {
+                self.advance();
+                self.advance();
+
+                match self.token0.take() {
+                    Some((_, Token::Name { name }, end)) => {
+                        self.advance();
+                        Ok(BitArraySize::QualifiedVariable {
+                            location: SrcSpan { start, end },
+                            module,
+                            module_location: SrcSpan::new(start, module_end),
+                            name,
+                            constructor: None,
+                            type_: (),
+                        })
+                    }
+                    token => {
+                        self.token0 = token;
+                        self.next_token_unexpected(vec!["A lowercase name".into()])
+                    }
+                }
+            }
             Some((start, Token::Name { name }, end)) => {
                 self.advance();
                 Ok(BitArraySize::Variable {

@@ -1607,6 +1607,38 @@ pub fn main() {
     );
 }
 
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn module_used_in_bit_array_size_is_not_marked_as_unused() {
+    assert_no_warnings!(
+        ("wibble", "pub const size = 2"),
+        "
+import wibble
+
+pub fn main(data) {
+  let assert <<x:size(wibble.size)>> = data
+  x
+}
+"
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn aliased_module_used_in_bit_array_size_is_not_marked_as_unused() {
+    assert_no_warnings!(
+        ("wibble", "pub const size = 2"),
+        "
+import wibble as w
+
+pub fn main(data) {
+  let assert <<x:size(w.size)>> = data
+  x
+}
+"
+    );
+}
+
 #[test]
 fn module_used_by_unused_function_is_not_marked_as_unused() {
     assert_warning!(
