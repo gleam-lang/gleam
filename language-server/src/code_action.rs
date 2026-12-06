@@ -2418,6 +2418,9 @@ struct UnqualifiedToQualifiedImportFirstPass<'a> {
     params: &'a CodeActionParams,
     line_numbers: &'a LineNumbers,
     unqualified_constructor: Option<UnqualifiedConstructor<'a>>,
+    /// If we are using this code action while over an import, we want to
+    /// provide a different title.
+    hovering_import: bool,
 }
 
 impl<'a> UnqualifiedToQualifiedImportFirstPass<'a> {
@@ -2431,6 +2434,7 @@ impl<'a> UnqualifiedToQualifiedImportFirstPass<'a> {
             params,
             line_numbers,
             unqualified_constructor: None,
+            hovering_import: false,
         }
     }
 
@@ -2486,6 +2490,48 @@ impl<'a> UnqualifiedToQualifiedImportFirstPass<'a> {
 }
 
 impl<'ast> ast::visit::Visit<'ast> for UnqualifiedToQualifiedImportFirstPass<'ast> {
+    fn visit_typed_import(&mut self, import: &'ast ast::TypedImport) {
+        if !within(
+            self.params.range,
+            src_span_to_lsp_range(import.location, self.line_numbers),
+        ) {
+            return;
+        }
+
+        for value_import in import.unqualified_values.iter() {
+            if let Some(used_name) = import.used_name()
+                && within(
+                    self.params.range,
+                    src_span_to_lsp_range(value_import.location, self.line_numbers),
+                )
+            {
+                self.unqualified_constructor = Some(UnqualifiedConstructor {
+                    constructor: value_import,
+                    module_name: used_name,
+                    layer: ast::Layer::Value,
+                });
+                self.hovering_import = true;
+                return;
+            }
+        }
+        for type_import in import.unqualified_types.iter() {
+            if let Some(used_name) = import.used_name()
+                && within(
+                    self.params.range,
+                    src_span_to_lsp_range(type_import.location, self.line_numbers),
+                )
+            {
+                self.unqualified_constructor = Some(UnqualifiedConstructor {
+                    constructor: type_import,
+                    module_name: used_name,
+                    layer: ast::Layer::Type,
+                });
+                self.hovering_import = true;
+                return;
+            }
+        }
+    }
+
     fn visit_type_ast_constructor(
         &mut self,
         location: &'ast SrcSpan,
@@ -2634,6 +2680,9 @@ struct UnqualifiedToQualifiedImportSecondPass<'a> {
     params: &'a CodeActionParams,
     edits: TextEdits<'a>,
     unqualified_constructor: UnqualifiedConstructor<'a>,
+    /// If we are using this code action while over an import, we want to
+    /// provide a different title.
+    hovering_import: bool,
 }
 
 impl<'a> UnqualifiedToQualifiedImportSecondPass<'a> {
@@ -2642,12 +2691,14 @@ impl<'a> UnqualifiedToQualifiedImportSecondPass<'a> {
         params: &'a CodeActionParams,
         line_numbers: &'a LineNumbers,
         unqualified_constructor: UnqualifiedConstructor<'a>,
+        hovering_import: bool,
     ) -> Self {
         Self {
             module,
             params,
             edits: TextEdits::new(line_numbers),
             unqualified_constructor,
+            hovering_import,
         }
     }
 
@@ -2669,26 +2720,36 @@ impl<'a> UnqualifiedToQualifiedImportSecondPass<'a> {
 
     pub fn code_actions(mut self) -> Vec<CodeAction> {
         self.visit_typed_module(&self.module.ast);
+        self.edit_import();
+
         if self.edits.edits.is_empty() {
             return vec![];
         }
-        self.edit_import();
+
         let mut action = Vec::with_capacity(1);
+
         let UnqualifiedConstructor {
             module_name,
             constructor,
             ..
         } = self.unqualified_constructor;
-        CodeActionBuilder::new(&format!(
-            "Qualify {} as {}.{}",
-            constructor.used_name(),
-            module_name,
-            constructor.name,
-        ))
-        .kind(CodeActionKind::Refactor)
-        .changes(self.params.text_document.uri.clone(), self.edits.edits)
-        .preferred(false)
-        .push_to(&mut action);
+
+        let title = match self.hovering_import {
+            true => format!("Remove unqualified import of {}", constructor.used_name()),
+            false => format!(
+                "Qualify {} as {}.{}",
+                constructor.used_name(),
+                module_name,
+                constructor.name,
+            ),
+        };
+
+        CodeActionBuilder::new(&title)
+            .kind(CodeActionKind::Refactor)
+            .changes(self.params.text_document.uri.clone(), self.edits.edits)
+            .preferred(false)
+            .push_to(&mut action);
+
         action
     }
 
@@ -2868,6 +2929,7 @@ pub fn code_action_convert_unqualified_constructor_to_qualified(
         params,
         line_numbers,
         unqualified_constructor,
+        first_pass.hovering_import,
     );
     let new_actions = second_pass.code_actions();
     actions.extend(new_actions);
@@ -8152,6 +8214,7 @@ pub struct ConvertToPipe<'a> {
     params: &'a CodeActionParams,
     edits: TextEdits<'a>,
     argument_to_pipe: Option<ConvertToPipeArg<'a>>,
+    pipeline_needs_outer_braces: bool,
     visited_item: VisitedItem,
 }
 
@@ -8183,10 +8246,13 @@ pub struct ConvertToPipeArg<'a> {
     /// The position (0-based) of the argument.
     position: usize,
     /// The argument we have to pipe.
-    arg: &'a TypedCallArg,
+    argument: &'a TypedCallArg,
     /// The span of the argument following the one we have to pipe, if there's
     /// any.
-    next_arg: Option<SrcSpan>,
+    next_argument: Option<SrcSpan>,
+    /// If the pipeline we're generating has to be wrapped in braces in order
+    /// not to change the meaning of the refactored code.
+    pipeline_needs_outer_braces: bool,
 }
 
 impl<'a> ConvertToPipe<'a> {
@@ -8201,6 +8267,7 @@ impl<'a> ConvertToPipe<'a> {
             edits: TextEdits::new(line_numbers),
             visited_item: VisitedItem::RegularExpression,
             argument_to_pipe: None,
+            pipeline_needs_outer_braces: false,
         }
     }
 
@@ -8211,50 +8278,55 @@ impl<'a> ConvertToPipe<'a> {
             called,
             call,
             position,
-            arg,
-            next_arg,
+            argument,
+            next_argument,
+            pipeline_needs_outer_braces,
         }) = self.argument_to_pipe
         else {
             return vec![];
         };
 
-        let arg_location = if arg.uses_label_shorthand() {
+        let arg_location = if argument.uses_label_shorthand() {
             SrcSpan {
-                start: arg.location.start,
-                end: arg.location.end - 1,
+                start: argument.location.start,
+                end: argument.location.end - 1,
             }
-        } else if arg.label.is_some() {
-            arg.value.location()
+        } else if argument.label.is_some() {
+            argument.value.location()
         } else {
-            arg.location
+            argument.location
         };
 
-        let arg_text = code_at(self.module, arg_location);
+        let argument_text = code_at(self.module, arg_location);
         // If the expression being piped is a binary operation with
         // precedence lower than pipes then we have to wrap it in curly
         // braces to not mess with the order of operations.
-        let arg_text = if let TypedExpr::BinOp { operator, .. } = arg.value
+        let argument_text = if let TypedExpr::BinOp { operator, .. } = argument.value
             && operator.precedence() < PIPE_PRECEDENCE
         {
-            &format!("{{ {arg_text} }}")
+            &format!("{{ {argument_text} }}")
         } else {
-            arg_text
+            argument_text
         };
 
-        match next_arg {
+        match next_argument {
             // When extracting an argument we never want to remove any explicit
             // label that was written down, so in case it is labelled (be it a
             // shorthand or not) we'll always replace the value with a `_`
-            _ if arg.uses_label_shorthand() => self.edits.insert(arg.location.end, " _".into()),
-            _ if arg.label.is_some() => self.edits.replace(arg.value.location(), "_".into()),
+            _ if argument.uses_label_shorthand() => {
+                self.edits.insert(argument.location.end, " _".into())
+            }
+            _ if argument.label.is_some() => {
+                self.edits.replace(argument.value.location(), "_".into())
+            }
 
             // Now we can deal with unlabelled arguments:
             // If we're removing the first argument and there's other arguments
             // after it, we need to delete the comma that was separating the
             // two.
-            Some(next_arg) if position == 0 => self.edits.delete(SrcSpan {
-                start: arg.location.start,
-                end: next_arg.start,
+            Some(next_argument) if position == 0 => self.edits.delete(SrcSpan {
+                start: argument.location.start,
+                end: next_argument.start,
             }),
             // Otherwise, if we're deleting the first argument and there's
             // no other arguments following it, we remove the call's
@@ -8265,12 +8337,23 @@ impl<'a> ConvertToPipe<'a> {
             }),
             // In all other cases we're piping something that is not the first
             // argument so we just replace it with an `_`.
-            _ => self.edits.replace(arg.location, "_".into()),
+            _ => self.edits.replace(argument.location, "_".into()),
         }
 
         // Finally we can add the argument that was removed as the first step
         // of the newly defined pipeline.
-        self.edits.insert(call.start, format!("{arg_text} |> "));
+        self.edits.insert(
+            call.start,
+            if pipeline_needs_outer_braces {
+                format!("{{ {argument_text} |> ")
+            } else {
+                format!("{argument_text} |> ")
+            },
+        );
+
+        if pipeline_needs_outer_braces {
+            self.edits.insert(call.end, " }".into());
+        }
 
         let mut action = Vec::with_capacity(1);
         CodeActionBuilder::new("Convert to pipe")
@@ -8283,6 +8366,67 @@ impl<'a> ConvertToPipe<'a> {
 }
 
 impl<'ast> ast::visit::Visit<'ast> for ConvertToPipe<'ast> {
+    fn visit_typed_expr_record_access(
+        &mut self,
+        _location: &'ast SrcSpan,
+        _field_start: &'ast u32,
+        _type_: &'ast Arc<Type>,
+        _label: &'ast EcoString,
+        _index: &'ast u64,
+        record: &'ast TypedExpr,
+        _documentation: &'ast Option<EcoString>,
+    ) {
+        let pipeline_needs_outer_braces = self.pipeline_needs_outer_braces;
+        if record.is_call() {
+            self.pipeline_needs_outer_braces = true;
+        }
+
+        ast::visit::visit_typed_expr(self, record);
+
+        self.pipeline_needs_outer_braces = pipeline_needs_outer_braces;
+    }
+
+    fn visit_typed_expr_tuple_index(
+        &mut self,
+        _location: &'ast SrcSpan,
+        _type_: &'ast Arc<Type>,
+        _index: &'ast u64,
+        tuple: &'ast TypedExpr,
+    ) {
+        let pipeline_needs_outer_braces = self.pipeline_needs_outer_braces;
+        if tuple.is_call() {
+            self.pipeline_needs_outer_braces = true;
+        }
+
+        ast::visit::visit_typed_expr(self, tuple);
+
+        self.pipeline_needs_outer_braces = pipeline_needs_outer_braces;
+    }
+
+    fn visit_typed_expr_bin_op(
+        &mut self,
+        _location: &'ast SrcSpan,
+        _type_: &'ast Arc<Type>,
+        _operator: &'ast ast::BinOp,
+        _operator_start: &'ast u32,
+        left: &'ast TypedExpr,
+        right: &'ast TypedExpr,
+    ) {
+        let pipeline_needs_outer_braces = self.pipeline_needs_outer_braces;
+        if left.is_call() {
+            self.pipeline_needs_outer_braces = true;
+        }
+        ast::visit::visit_typed_expr(self, left);
+
+        self.pipeline_needs_outer_braces = pipeline_needs_outer_braces;
+        if right.is_call() {
+            self.pipeline_needs_outer_braces = true;
+        }
+        ast::visit::visit_typed_expr(self, right);
+
+        self.pipeline_needs_outer_braces = pipeline_needs_outer_braces;
+    }
+
     fn visit_typed_expr_call(
         &mut self,
         location: &'ast SrcSpan,
@@ -8291,6 +8435,11 @@ impl<'ast> ast::visit::Visit<'ast> for ConvertToPipe<'ast> {
         arguments: &'ast [TypedCallArg],
         _open_parenthesis: &'ast Option<u32>,
     ) {
+        // Anything visited inside this call, like one of its arguments, will
+        // not need braces!
+        let pipeline_needs_outer_braces = self.pipeline_needs_outer_braces;
+        self.pipeline_needs_outer_braces = false;
+
         if arguments.iter().any(|arg| arg.is_capture_hole()) {
             return;
         }
@@ -8352,8 +8501,9 @@ impl<'ast> ast::visit::Visit<'ast> for ConvertToPipe<'ast> {
             called: fun.location(),
             call: *location,
             position,
-            arg,
-            next_arg: arguments
+            argument: arg,
+            pipeline_needs_outer_braces,
+            next_argument: arguments
                 .get(position + 1)
                 .map(|argument| argument.location),
         });

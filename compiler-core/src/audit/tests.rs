@@ -70,10 +70,7 @@ fn audit_text_format() {
 
 #[test]
 fn audit_text_format_empty() {
-    assert_eq!(
-        Audit { packages: vec![] }.as_output(AuditOutputFormat::Text),
-        ""
-    );
+    insta::assert_snapshot!(Audit { packages: vec![] }.as_output(AuditOutputFormat::Text));
 }
 
 #[test]

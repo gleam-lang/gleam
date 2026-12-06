@@ -625,6 +625,11 @@ fn tuple_index_not_a_tuple_unbound() {
 }
 
 #[test]
+fn tuple_index_is_fault_tolerant_and_shows_error_inside_accessed_expression() {
+    assert_error!("{ 1 + wibble(2) }.0");
+}
+
+#[test]
 fn unknown_accessed_type() {
     assert_error!("fn(a) { a.field }");
 }

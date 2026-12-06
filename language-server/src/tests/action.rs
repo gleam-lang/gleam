@@ -5175,6 +5175,58 @@ const zero = Result(0, None)
     );
 }
 
+#[test]
+fn test_unqualified_to_qualified_value_import_hovering_import() {
+    let src = "import option.{type Option, Some}
+
+pub fn go() -> Option(Int) {
+  Some(1)
+}";
+    assert_code_action!(
+        "Remove unqualified import of Some",
+        TestProject::for_source(src)
+            .add_hex_module("option", "pub type Option(a) { Some(a) None }"),
+        find_position_of("Some").to_selection()
+    );
+}
+
+#[test]
+fn test_unqualified_to_qualified_type_import_hovering_import() {
+    let src = "import option.{type Option, None}
+
+pub fn go() -> Option(a) {
+  None
+}";
+    assert_code_action!(
+        "Remove unqualified import of Option",
+        TestProject::for_source(src)
+            .add_hex_module("option", "pub type Option(a) { Some(a) None }"),
+        find_position_of("type Option").to_selection()
+    );
+}
+
+#[test]
+fn test_unqualified_to_qualified_unused_value_import_hovering_import() {
+    let src = "import option.{Some}";
+    assert_code_action!(
+        "Remove unqualified import of Some",
+        TestProject::for_source(src)
+            .add_hex_module("option", "pub type Option(a) { Some(a) None }"),
+        find_position_of("Some").to_selection()
+    );
+}
+
+#[test]
+fn test_unqualified_to_qualified_unused_type_import_hovering_import() {
+    let src = "import option.{type Option}";
+    assert_code_action!(
+        "Remove unqualified import of Option",
+        TestProject::for_source(src)
+            .add_hex_module("option", "pub type Option(a) { Some(a) None }"),
+        find_position_of("type Option").to_selection()
+    );
+}
+
 /* TODO: implement qualified unused location
 #[test]
 fn test_remove_unused_qualified_action() {
@@ -10177,6 +10229,114 @@ fn convert_to_pipe_with_sum_adds_no_braces() {
         "
 pub fn main() {
   wibble(1 + 1, waa)
+}
+",
+        find_position_of("wibble").to_selection()
+    );
+}
+
+#[test]
+fn convert_to_pipe_of_a_record_access_does_add_outer_braces() {
+    assert_code_action!(
+        CONVERT_TO_PIPE,
+        "
+pub fn main() {
+  wibble(waa).wobble
+}
+",
+        find_position_of("wibble").to_selection()
+    );
+}
+
+#[test]
+fn convert_to_pipe_deep_inside_record_access_does_not_add_outer_braces() {
+    assert_code_action!(
+        CONVERT_TO_PIPE,
+        "
+pub fn main() {
+  wibble(woo(waa)).field
+}
+",
+        find_position_of("waa").to_selection()
+    );
+}
+
+#[test]
+fn convert_to_pipe_of_a_tuple_access_does_add_outer_braces() {
+    assert_code_action!(
+        CONVERT_TO_PIPE,
+        "
+pub fn main() {
+  wibble(waa).1
+}
+
+fn wibble(_) -> #(_, _) {}
+",
+        find_position_of("wibble").to_selection()
+    );
+}
+
+#[test]
+fn convert_to_pipe_deep_inside_tuple_access_does_not_add_outer_braces() {
+    assert_code_action!(
+        CONVERT_TO_PIPE,
+        "
+pub fn main() {
+  wibble(woo(waa)).1
+}
+
+fn wibble(_) -> #(_, _) {}
+",
+        find_position_of("waa").to_selection()
+    );
+}
+
+#[test]
+fn convert_to_pipe_on_the_left_of_binop_does_add_outer_braces() {
+    assert_code_action!(
+        CONVERT_TO_PIPE,
+        "
+pub fn main() {
+  wibble(waa) * 1
+}
+",
+        find_position_of("wibble").to_selection()
+    );
+}
+
+#[test]
+fn convert_to_pipe_deep_on_the_left_of_binop_does_not_add_outer_braces() {
+    assert_code_action!(
+        CONVERT_TO_PIPE,
+        "
+pub fn main() {
+  wibble(woo(waa)) * 1
+}
+",
+        find_position_of("waa").to_selection()
+    );
+}
+
+#[test]
+fn convert_to_pipe_deep_on_the_right_of_binop_does_not_add_outer_braces() {
+    assert_code_action!(
+        CONVERT_TO_PIPE,
+        "
+pub fn main() {
+  1 * wibble(woo(waa))
+}
+",
+        find_position_of("waa").to_selection()
+    );
+}
+
+#[test]
+fn convert_to_pipe_on_the_right_of_binop_does_add_outer_braces() {
+    assert_code_action!(
+        CONVERT_TO_PIPE,
+        "
+pub fn main() {
+  \"hello, \" <> wibble(waa)
 }
 ",
         find_position_of("wibble").to_selection()

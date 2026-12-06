@@ -554,7 +554,7 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
                 index,
                 tuple,
                 ..
-            } => self.infer_tuple_index(*tuple, index, location),
+            } => Ok(self.infer_tuple_index(*tuple, index, location)),
 
             UntypedExpr::BitArray { location, segments } => {
                 self.infer_bit_array(segments, location)
@@ -1773,41 +1773,50 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
         tuple: UntypedExpr,
         index: u64,
         location: SrcSpan,
-    ) -> Result<TypedExpr, Error> {
+    ) -> TypedExpr {
         if let UntypedExpr::TupleIndex { .. } = tuple {
             self.track_feature_usage(FeatureKind::NestedTupleAccess, location);
         }
 
-        let tuple = self.infer_or_error(tuple)?;
-        match collapse_links(tuple.type_()).as_ref() {
-            Type::Tuple { elements } => {
-                let type_ = elements
-                    .get(index as usize)
-                    .ok_or_else(|| Error::OutOfBoundsTupleIndex {
-                        location: SrcSpan {
-                            start: tuple.location().end,
-                            end: location.end,
-                        },
-                        index,
-                        size: elements.len(),
-                    })?
-                    .clone();
-                Ok(TypedExpr::TupleIndex {
-                    location,
-                    index,
-                    tuple: Box::new(tuple),
-                    type_,
-                })
+        let tuple = self.infer(tuple);
+        let type_ = match collapse_links(tuple.type_()).as_ref() {
+            Type::Tuple { elements } if let Some(type_) = elements.get(index as usize) => {
+                type_.clone()
             }
 
-            type_ if type_.is_unbound() => Err(Error::NotATupleUnbound {
-                location: tuple.location(),
-            }),
+            Type::Tuple { elements } => {
+                self.problems.error(Error::OutOfBoundsTupleIndex {
+                    location: SrcSpan {
+                        start: tuple.location().end,
+                        end: location.end,
+                    },
+                    index,
+                    size: elements.len(),
+                });
+                self.new_unbound_var()
+            }
 
-            Type::Named { .. } | Type::Fn { .. } | Type::Var { .. } => Err(Error::NotATuple {
-                location: tuple.location(),
-                given: tuple.type_(),
-            }),
+            type_ if type_.is_unbound() => {
+                self.problems.error(Error::NotATupleUnbound {
+                    location: tuple.location(),
+                });
+                self.new_unbound_var()
+            }
+
+            Type::Named { .. } | Type::Fn { .. } | Type::Var { .. } => {
+                self.problems.error(Error::NotATuple {
+                    location: tuple.location(),
+                    given: tuple.type_(),
+                });
+                self.new_unbound_var()
+            }
+        };
+
+        TypedExpr::TupleIndex {
+            location,
+            type_,
+            index,
+            tuple: Box::new(tuple),
         }
     }
 

@@ -53,6 +53,13 @@
   - `,`
   ```
 
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
+- The inference of tuple access is now fault tolerant, meaning that an error
+  with a tuple index will not stop the language server from providing code
+  actions and hover hints for the accessed value.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
 - The compiler now ignores the `ERL_AFLAGS`, `ERL_FLAGS`, and `ERL_ZFLAGS`
   environment variables when compiling Erlang code, so flags meant for running
   your application no longer affect compilation.
@@ -433,6 +440,29 @@
   }
   ```
   ([Colm Rafferty](https://github.com/colmjr))
+- The language server now offers to remove an unqualified import when hovering
+  over the import. For example:
+
+  ```gleam
+  import gleam/option.{type Option, Some}
+                         // ^^^^^^ Trigger "Remove unqualified import of Option" here
+
+  pub fn wibble() -> Option(Int) {
+    Some(1)
+  }
+  ```
+
+  becomes
+
+  ```gleam
+  import gleam/option.{Some}
+
+  pub fn wibble() -> option.Option(Int) {
+    Some(1)
+  }
+  ```
+
+  ([0xda157](https://github.com/0xda157))
 
 ### Formatter
 
@@ -494,6 +524,11 @@
   an opaque type in a constant defined in a different module.
   ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
 
+- Fixed a bug where the language server would generate invalid code when
+  applying the "convert to pipe" code action to a record field access, a tuple
+  access, or to a side of a binary operator.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
 - Fixed a typo in a compiler error message for missing type arguments.
   ([Tomas Vemola](https://github.com/vemolista))
 
@@ -509,6 +544,11 @@
 - Fixed a bug where the language server "Extract function" code action would
   extract a whole pipeline step when only one of its arguments was selected.
   ([Michał Fox](https://github.com/dualfroz))
+
+- Fixed a bug where the compiler would silently ignore the `@deprecated` and
+  `@internal` attributes when they were used on an import, instead of emitting
+  an error.
+  ([Manas Ganesh Dasari](https://github.com/ManasDasri))
 
 ## v1.19.2 - 2026-10-12
 

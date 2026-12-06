@@ -327,6 +327,21 @@ where
         let def = match (self.token0.take(), self.token1.as_ref()) {
             // Imports
             (Some((start, Token::Import, _)), _) => {
+                let Attributes {
+                    target: _,
+                    deprecated,
+                    external_erlang,
+                    external_javascript,
+                    internal,
+                } = &attributes;
+                if let Some(attr_span) = location
+                    && (deprecated.is_deprecated()
+                        || external_erlang.is_some()
+                        || external_javascript.is_some()
+                        || *internal != InternalAttribute::Missing)
+                {
+                    return parse_error(ParseErrorType::UnknownAttributeImport, attr_span);
+                }
                 self.advance();
                 self.parse_import(start)
             }
