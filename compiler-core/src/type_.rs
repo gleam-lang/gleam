@@ -1486,6 +1486,7 @@ pub struct TypeConstructor {
     pub publicity: Publicity,
     pub origin: SrcSpan,
     pub module: EcoString,
+    pub name: EcoString,
     pub parameters: Vec<Arc<Type>>,
     pub type_: Arc<Type>,
     pub deprecation: Deprecation,
@@ -1619,13 +1620,19 @@ impl ValueConstructor {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TypeAliasConstructor {
     pub publicity: Publicity,
-    pub module: EcoString,
+    pub identity: TypeIdentity,
     pub type_: Arc<Type>,
     pub arity: usize,
     pub deprecation: Deprecation,
     pub documentation: Option<EcoString>,
     pub origin: SrcSpan,
     pub parameters: Vec<Arc<Type>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TypeIdentity {
+    pub module: EcoString,
+    pub name: EcoString,
 }
 
 impl ValueConstructor {

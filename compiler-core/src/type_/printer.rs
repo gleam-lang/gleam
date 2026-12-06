@@ -249,7 +249,7 @@ impl Names {
                 {
                     _ = self.reexport_aliases.insert(
                         (module.clone(), name.clone()),
-                        (alias.module.clone(), alias_name.clone()),
+                        (alias.identity.module.clone(), alias_name.clone()),
                     );
                 }
             }
