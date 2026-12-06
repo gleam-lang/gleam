@@ -15,7 +15,7 @@ use crate::{
     javascript::{
         TypeVariant, bool,
         expression::{eco_string_int, string},
-        maybe_escape_property,
+        maybe_escape_identifier, maybe_escape_property,
     },
     strings::{convert_string_escape_chars, length_utf16},
 };
@@ -1835,6 +1835,9 @@ impl<'generator, 'module, 'a, 'doc> Variables<'generator, 'module, 'a, 'doc> {
                     .get_segment_value(arena, segment_name)
                     .expect("segment referenced in a check before being created"),
                 VariableUsage::OutsideVariable(name) => self.local_var(name).to_doc(arena),
+                VariableUsage::ModuleConstant { module, name } => {
+                    module_constant(module, name).to_doc(arena)
+                }
             };
             if *times != 1 {
                 variable = variable
@@ -1887,7 +1890,11 @@ impl<'generator, 'module, 'a, 'doc> Variables<'generator, 'module, 'a, 'doc> {
         match size {
             ReadSize::ConstantBits(value) => Some(value.clone().to_doc(arena)),
             ReadSize::VariableBits { variable, unit } => {
-                let variable = self.local_var(variable.name());
+                let variable = match variable.as_ref() {
+                    VariableUsage::PatternSegment(name, _)
+                    | VariableUsage::OutsideVariable(name) => self.local_var(name),
+                    VariableUsage::ModuleConstant { module, name } => module_constant(module, name),
+                };
                 Some(if *unit == 1 {
                     variable.to_doc(arena)
                 } else {
@@ -2545,4 +2552,10 @@ pub fn break_block<'a, 'doc>(
         CLOSE_CURLY_DOCUMENT
     ]
     .force_break(arena)
+}
+
+/// How a constant from another module is referenced: `$module.name`, the same
+/// way `module.value` expressions are printed.
+fn module_constant(module: &str, name: &str) -> EcoString {
+    eco_format!("${module}.{}", maybe_escape_identifier(name))
 }

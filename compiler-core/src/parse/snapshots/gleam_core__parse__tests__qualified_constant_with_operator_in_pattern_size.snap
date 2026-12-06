@@ -1,0 +1,126 @@
+---
+source: compiler-core/src/parse/tests.rs
+expression: "let assert <<size, payload:size(wibble.wobble * size)>> = <<>>"
+---
+[
+    Assignment(
+        Assignment {
+            location: SrcSpan {
+                start: 0,
+                end: 62,
+            },
+            value: BitArray {
+                location: SrcSpan {
+                    start: 58,
+                    end: 62,
+                },
+                segments: [],
+            },
+            pattern: BitArray {
+                location: SrcSpan {
+                    start: 11,
+                    end: 55,
+                },
+                segments: [
+                    BitArraySegment {
+                        location: SrcSpan {
+                            start: 13,
+                            end: 17,
+                        },
+                        value: Variable {
+                            location: SrcSpan {
+                                start: 13,
+                                end: 17,
+                            },
+                            name: "size",
+                            type_: (),
+                            origin: VariableOrigin {
+                                syntax: Variable(
+                                    "size",
+                                ),
+                                declaration: LetPattern,
+                            },
+                        },
+                        options: [],
+                        type_: (),
+                    },
+                    BitArraySegment {
+                        location: SrcSpan {
+                            start: 19,
+                            end: 53,
+                        },
+                        value: Variable {
+                            location: SrcSpan {
+                                start: 19,
+                                end: 26,
+                            },
+                            name: "payload",
+                            type_: (),
+                            origin: VariableOrigin {
+                                syntax: Variable(
+                                    "payload",
+                                ),
+                                declaration: LetPattern,
+                            },
+                        },
+                        options: [
+                            Size {
+                                location: SrcSpan {
+                                    start: 27,
+                                    end: 53,
+                                },
+                                value: BitArraySize(
+                                    BinaryOperator {
+                                        location: SrcSpan {
+                                            start: 32,
+                                            end: 52,
+                                        },
+                                        operator: Multiply,
+                                        left: QualifiedVariable {
+                                            location: SrcSpan {
+                                                start: 32,
+                                                end: 45,
+                                            },
+                                            module: "wibble",
+                                            module_location: SrcSpan {
+                                                start: 32,
+                                                end: 38,
+                                            },
+                                            name: "wobble",
+                                            constructor: None,
+                                            type_: (),
+                                        },
+                                        right: Variable {
+                                            location: SrcSpan {
+                                                start: 48,
+                                                end: 52,
+                                            },
+                                            name: "size",
+                                            constructor: None,
+                                            type_: (),
+                                        },
+                                    },
+                                ),
+                                short_form: false,
+                            },
+                        ],
+                        type_: (),
+                    },
+                ],
+            },
+            kind: Assert {
+                location: SrcSpan {
+                    start: 0,
+                    end: 10,
+                },
+                assert_keyword_start: 4,
+                message: None,
+            },
+            compiled_case: CompiledCase {
+                tree: Fail,
+                subject_variables: [],
+            },
+            annotation: None,
+        },
+    ),
+]

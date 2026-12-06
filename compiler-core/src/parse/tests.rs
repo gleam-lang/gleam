@@ -2334,6 +2334,24 @@ fn correct_precedence_in_pattern_size() {
     assert_parse!("let assert <<size, payload:size(size + 2 * 8)>> = <<>>");
 }
 
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn qualified_constant_in_pattern_size() {
+    assert_parse!("let assert <<payload:size(wibble.wobble)>> = <<>>");
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn qualified_constant_with_operator_in_pattern_size() {
+    assert_parse!("let assert <<size, payload:size(wibble.wobble * size)>> = <<>>");
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn qualified_constant_in_pattern_size_without_name() {
+    assert_error!("let assert <<payload:size(wibble.)>> = <<>>");
+}
+
 #[test]
 fn private_opaque_type_is_parsed() {
     assert_parse_module!("opaque type Wibble { Wobble }");

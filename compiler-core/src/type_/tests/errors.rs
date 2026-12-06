@@ -193,6 +193,51 @@ fn bit_array_size_not_int_variable() {
     assert_error!("let a = 2.0 case <<1>> { <<1:size(a)>> -> a }");
 }
 
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn bit_array_size_qualified_constant_not_int() {
+    assert_module_error!(
+        ("wibble", r#"pub const size = "2""#),
+        "
+import wibble
+
+pub fn main(data) {
+  let assert <<x:size(wibble.size)>> = data
+  x
+}
+"
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn bit_array_size_qualified_unknown_value() {
+    assert_module_error!(
+        ("wibble", "pub const size = 2"),
+        "
+import wibble
+
+pub fn main(data) {
+  let assert <<x:size(wibble.length)>> = data
+  x
+}
+"
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn bit_array_size_qualified_unknown_module() {
+    assert_module_error!(
+        "
+pub fn main(data) {
+  let assert <<x:size(wibble.size)>> = data
+  x
+}
+"
+    );
+}
+
 #[test]
 fn bit_array_float_size() {
     // float given invalid size

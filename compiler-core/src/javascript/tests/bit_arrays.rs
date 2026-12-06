@@ -2843,6 +2843,40 @@ pub fn run(data) {
     );
 }
 
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn bit_array_size_qualified_constant() {
+    assert_js!(
+        ("wibble", "pub const size = 2"),
+        r#"
+import wibble
+
+pub fn run(data) {
+  case data {
+    <<x:bytes-size(wibble.size), _:bits>> -> x
+    _ -> data
+  }
+}
+"#
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn bit_array_size_qualified_constant_in_expression() {
+    assert_js!(
+        ("wibble", "pub const size = 2"),
+        r#"
+import wibble as w
+
+pub fn run(data) {
+  let assert <<x:size(w.size * 8), rest:bits>> = data
+  #(x, rest)
+}
+"#
+    );
+}
+
 // https://github.com/gleam-lang/gleam/issues/5208
 #[test]
 fn unit_option_ignores_bytes() {
