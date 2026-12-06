@@ -519,6 +519,8 @@
   extract a whole pipeline step when only one of its arguments was selected.
   ([Michał Fox](https://github.com/dualfroz))
 
+- Fix bug where compiler is producing syntax errors in JavaScript due to formatting issue with qualified constants.
+([Charlie Gude](https://github.com/gudetimes1234))
 ## v1.19.2 - 2026-10-12
 
 ### Bug fixes
