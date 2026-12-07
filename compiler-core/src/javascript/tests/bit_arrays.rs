@@ -2845,7 +2845,7 @@ pub fn run(data) {
 
 // https://github.com/gleam-lang/gleam/issues/5607
 #[test]
-fn bit_array_size_qualified_constant() {
+fn bit_array_size_module_constant() {
     assert_js!(
         ("wibble", "pub const size = 2"),
         r#"
@@ -2863,7 +2863,7 @@ pub fn run(data) {
 
 // https://github.com/gleam-lang/gleam/issues/5607
 #[test]
-fn bit_array_size_qualified_constant_in_expression() {
+fn bit_array_size_module_constant_in_expression() {
     assert_js!(
         ("wibble", "pub const size = 2"),
         r#"
@@ -2871,6 +2871,43 @@ import wibble as w
 
 pub fn run(data) {
   let assert <<x:size(w.size * 8), rest:bits>> = data
+  #(x, rest)
+}
+"#
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn bit_array_size_record_field() {
+    assert_js!(
+        r#"
+pub type Header {
+  Header(kind: Int, length: Int)
+}
+
+pub fn run(header: Header, data) {
+  let assert <<x:bytes-size(header.length), rest:bits>> = data
+  #(x, rest)
+}
+"#
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn bit_array_size_module_constant_record_field() {
+    assert_js!(
+        (
+            "wibble",
+            "pub type Config { Config(size: Int) }
+pub const config = Config(size: 2)"
+        ),
+        r#"
+import wibble
+
+pub fn run(data) {
+  let assert <<x:size(wibble.config.size), rest:bits>> = data
   #(x, rest)
 }
 "#

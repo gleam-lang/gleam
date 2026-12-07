@@ -2336,20 +2336,26 @@ fn correct_precedence_in_pattern_size() {
 
 // https://github.com/gleam-lang/gleam/issues/5607
 #[test]
-fn qualified_constant_in_pattern_size() {
+fn field_access_in_pattern_size() {
     assert_parse!("let assert <<payload:size(wibble.wobble)>> = <<>>");
 }
 
 // https://github.com/gleam-lang/gleam/issues/5607
 #[test]
-fn qualified_constant_with_operator_in_pattern_size() {
+fn field_access_with_operator_in_pattern_size() {
     assert_parse!("let assert <<size, payload:size(wibble.wobble * size)>> = <<>>");
 }
 
 // https://github.com/gleam-lang/gleam/issues/5607
 #[test]
-fn qualified_constant_in_pattern_size_without_name() {
+fn field_access_in_pattern_size_without_label() {
     assert_error!("let assert <<payload:size(wibble.)>> = <<>>");
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn nested_field_access_in_pattern_size() {
+    assert_parse!("let assert <<payload:size(wibble.wobble.wubble)>> = <<>>");
 }
 
 #[test]

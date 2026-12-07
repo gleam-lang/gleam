@@ -1410,145 +1410,25 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                 }
             }
             BitArraySize::Variable { name, location, .. } => {
-                let constructor = match self.variables.get_mut(&name) {
-                    // If we've bound a variable in the current bit array pattern,
-                    // we want to use that.
-                    Some(variable) if variable.in_scope() => {
-                        variable.usage = Usage::UsedInPattern;
-                        ValueConstructor::local_variable(
-                            variable.location,
-                            variable.origin.clone(),
-                            variable.type_.clone(),
-                        )
-                    }
-                    // Otherwise, we check the local scope.
-                    Some(_) | None => match self.environment.get_variable(&name) {
-                        Some(constructor) => constructor.clone(),
-                        None => {
-                            return Err(Error::UnknownVariable {
-                                location,
-                                name: name.clone(),
-                                variables: self.environment.local_value_names(),
-                                discarded_locations: self
-                                    .environment
-                                    .discarded_names
-                                    .get(&eco_format!("_{name}"))
-                                    .cloned(),
-                                type_with_name_in_scope: self
-                                    .environment
-                                    .module_types
-                                    .keys()
-                                    .any(|type_| type_ == &name),
-                                possible_modules: self
-                                    .environment
-                                    .get_possible_modules_with_value(&name),
-                            });
-                        }
-                    },
-                };
-
-                match &constructor.variant {
-                    ValueConstructorVariant::LocalVariable { .. } => (),
-                    ValueConstructorVariant::ModuleConstant {
-                        name: canonical,
-                        module,
-                        ..
-                    }
-                    | ValueConstructorVariant::ModuleFn {
-                        name: canonical,
-                        module,
-                        ..
-                    }
-                    | ValueConstructorVariant::Record {
-                        name: canonical,
-                        module,
-                        ..
-                    } => self.environment.references.register_value_reference(
-                        module.clone(),
-                        canonical.clone(),
-                        &name,
-                        location,
-                        ReferenceKind::Unqualified,
-                    ),
-                }
-
-                self.environment.increment_usage(&name);
-                let type_ = self.environment.instantiate(
-                    constructor.type_.clone(),
-                    &mut hashmap![],
-                    self.hydrator,
-                );
-                self.unify_types(int(), type_.clone(), location);
-
-                BitArraySize::Variable {
-                    name,
-                    location,
-                    constructor: Some(Box::new(constructor)),
-                    type_,
-                }
+                let variable = self.bit_array_size_variable(name, location)?;
+                self.unify_types(int(), variable.type_(), location);
+                variable
             }
-            BitArraySize::QualifiedVariable {
+            BitArraySize::FieldAccess {
                 location,
-                module,
-                module_location,
-                name,
+                label_location,
+                label,
+                container,
                 ..
             } => {
-                // A qualified name can't be bound earlier in this pattern, so
-                // unlike `Variable` we go straight to the imported module.
-                let constructor = self
-                    .environment
-                    .get_value_constructor(Some(&module), &name)
-                    .map_err(|error| {
-                        convert_get_value_constructor_error(error, location, Some(module_location))
-                    })?
-                    .clone();
-
-                match &constructor.variant {
-                    ValueConstructorVariant::LocalVariable { .. } => (),
-                    ValueConstructorVariant::ModuleConstant {
-                        name: canonical,
-                        module: defining_module,
-                        ..
-                    }
-                    | ValueConstructorVariant::ModuleFn {
-                        name: canonical,
-                        module: defining_module,
-                        ..
-                    }
-                    | ValueConstructorVariant::Record {
-                        name: canonical,
-                        module: defining_module,
-                        ..
-                    } => self.environment.references.register_value_reference(
-                        defining_module.clone(),
-                        canonical.clone(),
-                        &name,
-                        // The `.name` part, matching how `module.value`
-                        // expressions register their reference.
-                        SrcSpan::new(module_location.end, location.end),
-                        ReferenceKind::Qualified {
-                            module_alias: module.clone(),
-                            module_location,
-                        },
-                    ),
-                }
-
-                let type_ = self.environment.instantiate(
-                    constructor.type_.clone(),
-                    &mut hashmap![],
-                    self.hydrator,
-                );
-                self.unify_types(int(), type_.clone(), location);
-
-                BitArraySize::QualifiedVariable {
-                    location,
-                    module,
-                    module_location,
-                    name,
-                    constructor: Some(Box::new(constructor)),
-                    type_,
-                }
+                self.track_feature_usage(FeatureKind::FieldAccessInPatternSegmentSize, location);
+                let size =
+                    self.bit_array_size_field_access(location, label_location, label, *container)?;
+                self.unify_types(int(), size.type_(), location);
+                size
+            }
+            BitArraySize::ModuleSelect { .. } => {
+                unreachable!("untyped bit array size should never be module select")
             }
             BitArraySize::BinaryOperator {
                 location,
@@ -1568,6 +1448,265 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
         };
 
         Ok(typed_size)
+    }
+
+    /// Infers a name used in a segment size: either a variable bound earlier
+    /// in the same bit array pattern, or a value in scope.
+    ///
+    fn bit_array_size_variable(
+        &mut self,
+        name: EcoString,
+        location: SrcSpan,
+    ) -> Result<TypedBitArraySize, Error> {
+        let constructor = match self.variables.get_mut(&name) {
+            // If we've bound a variable in the current bit array pattern,
+            // we want to use that.
+            Some(variable) if variable.in_scope() => {
+                variable.usage = Usage::UsedInPattern;
+                ValueConstructor::local_variable(
+                    variable.location,
+                    variable.origin.clone(),
+                    variable.type_.clone(),
+                )
+            }
+            // Otherwise, we check the local scope.
+            Some(_) | None => match self.environment.get_variable(&name) {
+                Some(constructor) => constructor.clone(),
+                None => {
+                    return Err(Error::UnknownVariable {
+                        location,
+                        name: name.clone(),
+                        variables: self.environment.local_value_names(),
+                        discarded_locations: self
+                            .environment
+                            .discarded_names
+                            .get(&eco_format!("_{name}"))
+                            .cloned(),
+                        type_with_name_in_scope: self
+                            .environment
+                            .module_types
+                            .keys()
+                            .any(|type_| type_ == &name),
+                        possible_modules: self.environment.get_possible_modules_with_value(&name),
+                    });
+                }
+            },
+        };
+
+        match &constructor.variant {
+            ValueConstructorVariant::LocalVariable { .. } => (),
+            ValueConstructorVariant::ModuleConstant {
+                name: canonical,
+                module,
+                ..
+            }
+            | ValueConstructorVariant::ModuleFn {
+                name: canonical,
+                module,
+                ..
+            }
+            | ValueConstructorVariant::Record {
+                name: canonical,
+                module,
+                ..
+            } => self.environment.references.register_value_reference(
+                module.clone(),
+                canonical.clone(),
+                &name,
+                location,
+                ReferenceKind::Unqualified,
+            ),
+        }
+
+        self.environment.increment_usage(&name);
+        let type_ =
+            self.environment
+                .instantiate(constructor.type_.clone(), &mut hashmap![], self.hydrator);
+
+        Ok(BitArraySize::Variable {
+            name,
+            location,
+            constructor: Some(Box::new(constructor)),
+            type_,
+        })
+    }
+
+    /// Infers `container.label` in a segment size. Just like in guards, if the
+    /// container is a name that isn't in scope this could be a value from an
+    /// imported module, so we try that before giving up.
+    ///
+    fn bit_array_size_field_access(
+        &mut self,
+        location: SrcSpan,
+        label_location: SrcSpan,
+        label: EcoString,
+        container: BitArraySize<()>,
+    ) -> Result<TypedBitArraySize, Error> {
+        let container = match container {
+            BitArraySize::Variable {
+                name,
+                location: container_location,
+                ..
+            } => match self.bit_array_size_variable(name.clone(), container_location) {
+                Ok(variable) => variable,
+                Err(variable_error) => {
+                    return self.bit_array_size_module_select(
+                        location,
+                        label_location,
+                        label,
+                        name,
+                        container_location,
+                        variable_error,
+                    );
+                }
+            },
+
+            BitArraySize::FieldAccess {
+                location,
+                label_location,
+                label,
+                container,
+                ..
+            } => self.bit_array_size_field_access(location, label_location, label, *container)?,
+
+            // The parser only puts names and other field accesses before a
+            // `.`, these are inferred as usual and will fail to have fields.
+            container @ (BitArraySize::Int { .. }
+            | BitArraySize::ModuleSelect { .. }
+            | BitArraySize::BinaryOperator { .. }
+            | BitArraySize::Block { .. }) => self.bit_array_size(container, int())?,
+        };
+
+        self.bit_array_size_record_access(location, label_location, label, container)
+    }
+
+    fn bit_array_size_record_access(
+        &mut self,
+        location: SrcSpan,
+        label_location: SrcSpan,
+        label: EcoString,
+        container: TypedBitArraySize,
+    ) -> Result<TypedBitArraySize, Error> {
+        let record_type = container.type_();
+        let record_location = container.location();
+        if record_type.is_unbound() {
+            return Err(Error::RecordAccessUnknownType {
+                location: record_location,
+            });
+        }
+
+        let unknown_field = |environment: &Environment<'_>, fields| {
+            environment.unknown_field_error(
+                fields,
+                record_type.clone(),
+                label_location,
+                label.clone(),
+                FieldAccessUsage::Other,
+            )
+        };
+
+        let Some((accessors_map, variant_accessors)) =
+            self.environment.record_accessors(&record_type)
+        else {
+            return Err(unknown_field(self.environment, vec![]));
+        };
+        let Some(accessor) = variant_accessors.get(&label).cloned() else {
+            let fields = variant_accessors.keys().cloned().collect();
+            return Err(unknown_field(self.environment, fields));
+        };
+        let accessor_record_type = accessors_map.type_.clone();
+        let is_shared_accessor = accessors_map.shared_accessors.contains_key(&label);
+
+        // If the field isn't shared across variants, this requires variant
+        // inference.
+        if !is_shared_accessor {
+            self.track_feature_usage(FeatureKind::RecordAccessVariantInference, label_location);
+        }
+
+        let mut type_vars = hashmap![];
+        let accessor_record_type =
+            self.environment
+                .instantiate(accessor_record_type, &mut type_vars, self.hydrator);
+        let type_ = self
+            .environment
+            .instantiate(accessor.type_, &mut type_vars, self.hydrator);
+        unify(accessor_record_type, record_type)
+            .map_err(|error| convert_unify_error(error, record_location))?;
+
+        Ok(BitArraySize::FieldAccess {
+            location,
+            label_location,
+            label,
+            index: Some(accessor.index),
+            container: Box::new(container),
+            type_,
+        })
+    }
+
+    fn bit_array_size_module_select(
+        &mut self,
+        location: SrcSpan,
+        label_location: SrcSpan,
+        label: EcoString,
+        module_alias: EcoString,
+        module_location: SrcSpan,
+        variable_error: Error,
+    ) -> Result<TypedBitArraySize, Error> {
+        // If the name is in scope, the original error is more helpful as it
+        // can suggest possible misspellings of the field name.
+        let name_in_scope = self.environment.scope.contains_key(&module_alias);
+        let constructor = match self
+            .environment
+            .get_value_constructor(Some(&module_alias), &label)
+        {
+            Ok(constructor) => constructor.clone(),
+            Err(_) if name_in_scope => {
+                return Err(variable_error);
+            }
+            Err(error) => {
+                return Err(convert_get_value_constructor_error(
+                    error,
+                    location,
+                    Some(module_location),
+                ));
+            }
+        };
+
+        let module_name = match &constructor.variant {
+            ValueConstructorVariant::ModuleConstant { name, module, .. }
+            | ValueConstructorVariant::ModuleFn { name, module, .. }
+            | ValueConstructorVariant::Record { name, module, .. } => {
+                self.environment.references.register_value_reference(
+                    module.clone(),
+                    name.clone(),
+                    &label,
+                    label_location,
+                    ReferenceKind::Qualified {
+                        module_alias: module_alias.clone(),
+                        module_location,
+                    },
+                );
+                module.clone()
+            }
+            ValueConstructorVariant::LocalVariable { .. } => {
+                unreachable!("module value is a local variable")
+            }
+        };
+
+        let type_ =
+            self.environment
+                .instantiate(constructor.type_.clone(), &mut hashmap![], self.hydrator);
+
+        Ok(BitArraySize::ModuleSelect {
+            location,
+            label_location,
+            label,
+            module_name,
+            module_alias,
+            module_location,
+            constructor: Box::new(constructor),
+            type_,
+        })
     }
 
     fn check_name_case(&mut self, location: SrcSpan, name: &EcoString, kind: Named) {
@@ -1646,9 +1785,12 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
             return;
         };
         match size {
+            // Field access is tracked when it's inferred, as it can also be
+            // nested inside an expression.
             BitArraySize::Int { .. }
             | BitArraySize::Variable { .. }
-            | BitArraySize::QualifiedVariable { .. } => (),
+            | BitArraySize::FieldAccess { .. }
+            | BitArraySize::ModuleSelect { .. } => (),
             BitArraySize::BinaryOperator { location, .. }
             | BitArraySize::Block { location, .. } => {
                 self.track_feature_usage(FeatureKind::ExpressionInSegmentSize, *location);

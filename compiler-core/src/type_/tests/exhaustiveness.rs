@@ -1741,7 +1741,7 @@ fn bit_array_overlapping_redundant_patterns_with_variable_size_2() {
 
 // https://github.com/gleam-lang/gleam/issues/5607
 #[test]
-fn bit_array_redundant_pattern_with_qualified_constant_size() {
+fn bit_array_redundant_pattern_with_module_constant_size() {
     assert_warning!(
         ("wibble", "pub const size = 3"),
         r#"import wibble
@@ -1751,6 +1751,25 @@ pub fn main() {
   case bit_array {
     <<a:size(wibble.size), _:size(16)>> -> a
     <<_:size(wibble.size), b:size(8)-unit(2)>> -> b
+    _ -> 2
+  }
+}"#
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn bit_array_redundant_pattern_with_record_field_size() {
+    assert_warning!(
+        r#"pub type Header {
+  Header(length: Int)
+}
+
+pub fn main(header: Header) {
+  let bit_array = <<>>
+  case bit_array {
+    <<a:size(header.length), _:size(16)>> -> a
+    <<_:size(header.length), b:size(8)-unit(2)>> -> b
     _ -> 2
   }
 }"#

@@ -13,4 +13,4 @@ error: Syntax error
   │                                  ^ I was not expecting this
 
 Found `)`, expected one of: 
-- A lowercase name
+- A field name
