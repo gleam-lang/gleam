@@ -447,7 +447,16 @@ impl std::fmt::Display for ReleaseMetaError {
             Self::MissingMetadata => f.write_str("Unable to locate Hex package metadata.config"),
             Self::MetadataTooLarge => f.write_str("Hex package metadata.config is too large"),
             Self::Parse(error) => {
-                write!(f, "Unable to parse Hex package metadata.config: {error}")
+                let message = match error.kind {
+                    erlang_consult::ErrorKind::UnexpectedEnd => "unexpected end of input",
+                    erlang_consult::ErrorKind::UnexpectedSyntax => "unexpected syntax",
+                    erlang_consult::ErrorKind::NestingLimit => "nesting limit exceeded",
+                };
+                write!(
+                    f,
+                    "Unable to parse Hex package metadata.config: {message} at byte {}",
+                    error.offset
+                )
             }
             Self::InvalidApp => {
                 f.write_str("Hex package metadata.config has a missing or invalid app")
