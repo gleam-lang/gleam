@@ -76,18 +76,26 @@ expression: "let assert <<size, payload:size(wibble.wobble * size)>> = <<>>"
                                             end: 52,
                                         },
                                         operator: Multiply,
-                                        left: QualifiedVariable {
+                                        left: FieldAccess {
                                             location: SrcSpan {
                                                 start: 32,
                                                 end: 45,
                                             },
-                                            module: "wibble",
-                                            module_location: SrcSpan {
-                                                start: 32,
-                                                end: 38,
+                                            label_location: SrcSpan {
+                                                start: 39,
+                                                end: 45,
                                             },
-                                            name: "wobble",
-                                            constructor: None,
+                                            label: "wobble",
+                                            index: None,
+                                            container: Variable {
+                                                location: SrcSpan {
+                                                    start: 32,
+                                                    end: 38,
+                                                },
+                                                name: "wibble",
+                                                constructor: None,
+                                                type_: (),
+                                            },
                                             type_: (),
                                         },
                                         right: Variable {

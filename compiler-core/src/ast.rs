@@ -3021,12 +3021,23 @@ pub enum BitArraySize<Type> {
         type_: Type,
     },
 
-    QualifiedVariable {
+    FieldAccess {
         location: SrcSpan,
-        module: EcoString,
+        label_location: SrcSpan,
+        label: EcoString,
+        index: Option<u64>,
+        container: Box<BitArraySize<Type>>,
+        type_: Type,
+    },
+
+    ModuleSelect {
+        location: SrcSpan,
+        label_location: SrcSpan,
+        label: EcoString,
+        module_name: EcoString,
+        module_alias: EcoString,
         module_location: SrcSpan,
-        name: EcoString,
-        constructor: Option<Box<ValueConstructor>>,
+        constructor: Box<ValueConstructor>,
         type_: Type,
     },
 
@@ -3077,7 +3088,8 @@ impl<T> BitArraySize<T> {
         match self {
             BitArraySize::Int { location, .. }
             | BitArraySize::Variable { location, .. }
-            | BitArraySize::QualifiedVariable { location, .. }
+            | BitArraySize::FieldAccess { location, .. }
+            | BitArraySize::ModuleSelect { location, .. }
             | BitArraySize::BinaryOperator { location, .. }
             | BitArraySize::Block { location, .. } => *location,
         }
@@ -3093,7 +3105,8 @@ impl<T> BitArraySize<T> {
             BitArraySize::Int { int_value, .. } => Some(int_value.clone()),
             BitArraySize::Block { inner, .. } => inner.compile_time_number(),
             BitArraySize::Variable { .. }
-            | BitArraySize::QualifiedVariable { .. }
+            | BitArraySize::FieldAccess { .. }
+            | BitArraySize::ModuleSelect { .. }
             | BitArraySize::BinaryOperator { .. } => None,
         }
     }
@@ -3114,14 +3127,28 @@ impl<T> BitArraySize<T> {
             (BitArraySize::Variable { .. }, _) => false,
 
             (
-                BitArraySize::QualifiedVariable { module, name, .. },
-                BitArraySize::QualifiedVariable {
-                    module: other_module,
-                    name: other_name,
+                BitArraySize::FieldAccess {
+                    label, container, ..
+                },
+                BitArraySize::FieldAccess {
+                    label: other_label,
+                    container: other_container,
                     ..
                 },
-            ) => module == other_module && name == other_name,
-            (BitArraySize::QualifiedVariable { .. }, _) => false,
+            ) => label == other_label && container.syntactically_eq(other_container),
+            (BitArraySize::FieldAccess { .. }, _) => false,
+
+            (
+                BitArraySize::ModuleSelect {
+                    module_name, label, ..
+                },
+                BitArraySize::ModuleSelect {
+                    module_name: other_module_name,
+                    label: other_label,
+                    ..
+                },
+            ) => module_name == other_module_name && label == other_label,
+            (BitArraySize::ModuleSelect { .. }, _) => false,
 
             (
                 BitArraySize::BinaryOperator {
@@ -3150,6 +3177,18 @@ impl<T> BitArraySize<T> {
                 },
             ) => inner.syntactically_eq(other_inner),
             (BitArraySize::Block { .. }, _) => false,
+        }
+    }
+}
+
+impl TypedBitArraySize {
+    pub fn type_(&self) -> Arc<Type> {
+        match self {
+            BitArraySize::Int { .. } | BitArraySize::BinaryOperator { .. } => type_::int(),
+            BitArraySize::Variable { type_, .. }
+            | BitArraySize::FieldAccess { type_, .. }
+            | BitArraySize::ModuleSelect { type_, .. } => type_.clone(),
+            BitArraySize::Block { inner, .. } => inner.type_(),
         }
     }
 }

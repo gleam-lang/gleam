@@ -218,12 +218,25 @@ fn operator_in_pattern_size() {
 
 // https://github.com/gleam-lang/gleam/issues/5607
 #[test]
-fn qualified_constant_in_pattern_size() {
+fn field_access_in_pattern_size() {
     assert_format!(
         "import wibble
 
 pub fn main() {
   let assert <<len, payload:size(wibble.wobble * len)>> = <<>>
+}
+"
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn nested_field_access_in_pattern_size() {
+    assert_format!(
+        "import wibble
+
+pub fn main() {
+  let assert <<payload:size(wibble.config.size)>> = <<>>
 }
 "
     );

@@ -48,18 +48,26 @@ expression: "let assert <<payload:size(wibble.wobble)>> = <<>>"
                                     end: 40,
                                 },
                                 value: BitArraySize(
-                                    QualifiedVariable {
+                                    FieldAccess {
                                         location: SrcSpan {
                                             start: 26,
                                             end: 39,
                                         },
-                                        module: "wibble",
-                                        module_location: SrcSpan {
-                                            start: 26,
-                                            end: 32,
+                                        label_location: SrcSpan {
+                                            start: 33,
+                                            end: 39,
                                         },
-                                        name: "wobble",
-                                        constructor: None,
+                                        label: "wobble",
+                                        index: None,
+                                        container: Variable {
+                                            location: SrcSpan {
+                                                start: 26,
+                                                end: 32,
+                                            },
+                                            name: "wibble",
+                                            constructor: None,
+                                            type_: (),
+                                        },
                                         type_: (),
                                     },
                                 ),

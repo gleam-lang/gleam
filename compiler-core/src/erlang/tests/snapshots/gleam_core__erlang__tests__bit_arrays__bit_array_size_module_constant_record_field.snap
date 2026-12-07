@@ -1,0 +1,40 @@
+---
+source: compiler-core/src/erlang/tests/bit_arrays.rs
+expression: "\nimport wibble\n\npub fn main(data) {\n  let assert <<x:size(wibble.config.size), rest:bits>> = data\n  #(x, rest)\n}\n"
+---
+----- SOURCE CODE
+
+import wibble
+
+pub fn main(data) {
+  let assert <<x:size(wibble.config.size), rest:bits>> = data
+  #(x, rest)
+}
+
+
+----- COMPILED ERLANG
+-module(my@mod).
+-compile([no_auto_import, nowarn_ignored, nowarn_unused_vars, nowarn_unused_function, nowarn_nomatch, inline]).
+-export([main/1]).
+
+-spec main(bitstring()) -> {integer(), bitstring()}.
+main(Data) ->
+    case Data of
+        <<X:(erlang:element(2, {config, 2})), Rest/bitstring>> ->
+            {X, Rest};
+
+        _value ->
+            erlang:error(#{
+                gleam_error => let_assert,
+                message => ~"Pattern match failed, no pattern matched the value.",
+                file => ~"project/test/my/mod.gleam",
+                module => ~"my/mod",
+                function => ~"main",
+                line => 5,
+                value => _value,
+                start => 38,
+                'end' => 97,
+                pattern_start => 49,
+                pattern_end => 90
+            })
+    end.

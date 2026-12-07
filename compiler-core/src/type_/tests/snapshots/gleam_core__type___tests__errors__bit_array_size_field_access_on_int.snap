@@ -1,0 +1,24 @@
+---
+source: compiler-core/src/type_/tests/errors.rs
+expression: "\npub fn main(length: Int, data) {\n  let assert <<x:size(length.value)>> = data\n  x\n}\n"
+---
+----- SOURCE CODE
+
+pub fn main(length: Int, data) {
+  let assert <<x:size(length.value)>> = data
+  x
+}
+
+
+----- ERROR
+error: Unknown record field
+  ┌─ /src/one/two.gleam:3:30
+  │
+3 │   let assert <<x:size(length.value)>> = data
+  │                              ^^^^^ This field does not exist
+
+The value being accessed has this type:
+
+    Int
+
+It does not have any fields.

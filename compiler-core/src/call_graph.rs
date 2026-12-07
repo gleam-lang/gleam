@@ -391,9 +391,8 @@ impl<'a> CallGraphBuilder<'a> {
         match size {
             BitArraySize::Int { .. } => {}
             BitArraySize::Variable { name, .. } => self.referenced(name),
-            // A qualified constant lives in another module, which is already
-            // compiled, so it adds no edge to this module's call graph.
-            BitArraySize::QualifiedVariable { .. } => {}
+            BitArraySize::FieldAccess { container, .. } => self.bit_array_size(container),
+            BitArraySize::ModuleSelect { module_name, .. } => self.referenced(module_name),
             BitArraySize::BinaryOperator { left, right, .. } => {
                 self.bit_array_size(left);
                 self.bit_array_size(right);

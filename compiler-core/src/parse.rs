@@ -4164,40 +4164,39 @@ where
 
     fn parse_bit_array_size_unit(&mut self) -> Result<BitArraySize<()>, ParseError> {
         match self.token0.take() {
-            // `module.name`: a constant from another module. This arm comes
-            // first so the plain `Name` arm below doesn't swallow the module.
-            Some((start, Token::Name { name: module }, module_end))
-                if self.peek_token1() == Some(&Token::Dot) =>
-            {
-                self.advance();
-                self.advance();
-
-                match self.token0.take() {
-                    Some((_, Token::Name { name }, end)) => {
-                        self.advance();
-                        Ok(BitArraySize::QualifiedVariable {
-                            location: SrcSpan { start, end },
-                            module,
-                            module_location: SrcSpan::new(start, module_end),
-                            name,
-                            constructor: None,
-                            type_: (),
-                        })
-                    }
-                    token => {
-                        self.token0 = token;
-                        self.next_token_unexpected(vec!["A lowercase name".into()])
-                    }
-                }
-            }
             Some((start, Token::Name { name }, end)) => {
                 self.advance();
-                Ok(BitArraySize::Variable {
+                let mut unit = BitArraySize::Variable {
                     location: SrcSpan { start, end },
                     name,
                     constructor: None,
                     type_: (),
-                })
+                };
+
+                // `a.b.c` could be fields of a record or a value from an
+                // imported module: like guards, we parse it as field access
+                // and the type checker works out which one it is.
+                while self.maybe_one(&Token::Dot).is_some() {
+                    match self.token0.take() {
+                        Some((label_start, Token::Name { name: label }, label_end)) => {
+                            self.advance();
+                            unit = BitArraySize::FieldAccess {
+                                location: SrcSpan::new(start, label_end),
+                                label_location: SrcSpan::new(label_start, label_end),
+                                label,
+                                index: None,
+                                container: Box::new(unit),
+                                type_: (),
+                            };
+                        }
+                        token => {
+                            self.token0 = token;
+                            return self.next_token_unexpected(vec!["A field name".into()]);
+                        }
+                    }
+                }
+
+                Ok(unit)
             }
             Some((start, Token::Int { value, int_value }, end)) => {
                 self.advance();
