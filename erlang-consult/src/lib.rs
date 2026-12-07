@@ -55,32 +55,12 @@ pub struct Error {
     pub offset: usize,
 }
 
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} at byte {}", self.kind, self.offset)
-    }
-}
-
-impl std::error::Error for Error {}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
     UnexpectedEnd,
     UnexpectedSyntax,
     NestingLimit,
 }
-
-impl std::fmt::Display for ErrorKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::UnexpectedEnd => f.write_str("unexpected end of input"),
-            Self::UnexpectedSyntax => f.write_str("unexpected syntax"),
-            Self::NestingLimit => f.write_str("nesting limit exceeded"),
-        }
-    }
-}
-
-impl std::error::Error for ErrorKind {}
 
 /// Read every term from `input`, each one ending with a `.`.
 pub fn read_all(input: &[u8]) -> Result<Vec<Term>, Error> {

@@ -151,14 +151,14 @@ where
         })
     }
 
-    fn fetch_hex_metadata(
+    fn populate_hex_metadata(
         &self,
         runtime: &tokio::runtime::Handle,
         downloader: &hex::Downloader,
         packages: &mut [ManifestPackage],
         packages_needing_metadata: &HashSet<EcoString>,
     ) -> Result<()> {
-        let fetched = runtime.block_on(future::try_join_all(
+        let metadata = runtime.block_on(future::try_join_all(
             packages
                 .iter_mut()
                 .filter(|package| packages_needing_metadata.contains(&package.name))
@@ -167,7 +167,7 @@ where
                     Ok::<_, Error>((package, meta))
                 }),
         ))?;
-        for (package, meta) in fetched {
+        for (package, meta) in metadata {
             package.otp_app = Some(meta.app);
             package.build_tools = meta.build_tools;
         }
@@ -271,7 +271,7 @@ where
         let downloader = hex_downloader(paths);
 
         if !resolved.packages_needing_metadata.is_empty() {
-            self.fetch_hex_metadata(
+            self.populate_hex_metadata(
                 runtime,
                 &downloader,
                 &mut resolved.manifest.packages,
