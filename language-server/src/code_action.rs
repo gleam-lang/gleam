@@ -6685,6 +6685,7 @@ pub struct GenerateFunction<'a> {
     edits: TextEdits<'a>,
     last_visited_definition_end: Option<u32>,
     function_to_generate: Option<FunctionToGenerate<'a>>,
+    todo_function_name: Option<&'a str>,
 }
 
 struct FunctionToGenerate<'a> {
@@ -6699,6 +6700,7 @@ struct FunctionToGenerate<'a> {
     given_arguments: Option<&'a [TypedCallArg]>,
     return_type: Arc<Type>,
     previous_definition_end: Option<u32>,
+    replacement_location: Option<SrcSpan>,
 }
 
 impl<'a> GenerateFunction<'a> {
@@ -6715,6 +6717,7 @@ impl<'a> GenerateFunction<'a> {
             edits: TextEdits::new(line_numbers),
             last_visited_definition_end: None,
             function_to_generate: None,
+            todo_function_name: None,
         }
     }
 
@@ -6762,6 +6765,7 @@ impl<'a> GenerateFunction<'a> {
             arguments_types,
             given_arguments,
             return_type,
+            replacement_location,
             ..
         } = function_to_generate;
 
@@ -6806,6 +6810,9 @@ impl<'a> GenerateFunction<'a> {
         // editing, which might not be the module where the code action is
         // triggered.
         self.edits.line_numbers = &module.ast.type_info.line_numbers;
+        if let Some(location) = replacement_location {
+            self.edits.replace(location, name.to_string());
+        }
         self.edits.insert(
             insert_at,
             format!("\n\n{publicity}fn {name}({arguments}) -> {return_type} {{\n  todo\n}}"),
@@ -6839,8 +6846,32 @@ impl<'a> GenerateFunction<'a> {
                     return_type,
                     previous_definition_end: self.last_visited_definition_end,
                     module: None,
+                    replacement_location: None,
                 });
             }
+        }
+    }
+
+    fn try_save_function_from_todo(
+        &mut self,
+        location: SrcSpan,
+        function_type: &Arc<Type>,
+    ) {
+        if let Some((arguments_types, return_type)) = function_type.fn_types() {
+            let name = self
+                .todo_function_name
+                .filter(|name| is_valid_lowercase_name(name))
+                .unwrap_or("generated_function");
+
+            self.function_to_generate = Some(FunctionToGenerate {
+                module: None,
+                name,
+                arguments_types,
+                given_arguments: None,
+                return_type,
+                previous_definition_end: self.last_visited_definition_end,
+                replacement_location: Some(location),
+            });
         }
     }
 
@@ -6861,12 +6892,46 @@ impl<'a> GenerateFunction<'a> {
                 return_type,
                 previous_definition_end: self.last_visited_definition_end,
                 module: Some(module),
+                replacement_location: None,
             });
         }
     }
 }
 
 impl<'ast> ast::visit::Visit<'ast> for GenerateFunction<'ast> {
+    fn visit_typed_call_arg(&mut self, arg: &'ast TypedCallArg) {
+        let previous_name = self.todo_function_name;
+        self.todo_function_name = match &arg.value {
+            TypedExpr::Todo { location, .. }
+                if within(
+                    self.params.range,
+                    self.edits.src_span_to_lsp_range(*location),
+                ) =>
+            {
+                arg.label.as_deref()
+            }
+            _ => None,
+        };
+
+        ast::visit::visit_typed_call_arg(self, arg);
+        self.todo_function_name = previous_name;
+    }
+
+    fn visit_typed_expr_todo(
+        &mut self,
+        location: &'ast SrcSpan,
+        message: &'ast Option<Box<TypedExpr>>,
+        kind: &'ast TodoKind,
+        type_: &'ast Arc<Type>,
+    ) {
+        let todo_range = self.edits.src_span_to_lsp_range(*location);
+        if within(self.params.range, todo_range) {
+            self.try_save_function_from_todo(*location, type_);
+        }
+
+        ast::visit::visit_typed_expr_todo(self, location, message, kind, type_);
+    }
+
     fn visit_typed_function(&mut self, fun: &'ast TypedFunction) {
         self.last_visited_definition_end = Some(fun.end_position);
         ast::visit::visit_typed_function(self, fun);

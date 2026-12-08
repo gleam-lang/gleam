@@ -115,6 +115,9 @@
 
 ### Language server
 
+- The "Generate function" code action is now available on `todo` expressions
+  with a function type, replacing the placeholder with a generated function.
+
 - The language server will now offer "Discard unused variable" on each of
   alternative patterns.
   ([Andrey Kozhev](https://github.com/ankddev))

@@ -8904,6 +8904,62 @@ pub fn main() {
 }
 
 #[test]
+fn generate_function_works_for_todo_expression_in_record_field() {
+    let src = r#"
+import wibble
+
+const wubble = wibble.Wibble(wobble: todo)
+"#;
+    let project = TestProject::for_source(src).add_module(
+        "wibble",
+        "pub type Wibble(a, b) { Wibble(wobble: fn(a) -> b) }",
+    );
+    let (updated_src, _) = apply_code_action(
+        GENERATE_FUNCTION,
+        &project,
+        Origin::Src,
+        LSP_TEST_ROOT_PACKAGE_NAME,
+        find_position_of("todo").to_selection(),
+    );
+
+    assert!(
+        updated_src.contains("wibble.Wibble(wobble: wobble)"),
+        "{updated_src}"
+    );
+    assert!(
+        updated_src.contains("fn wobble(value: a) -> b"),
+        "{updated_src}"
+    );
+}
+
+#[test]
+fn generate_function_works_for_standalone_function_todo() {
+    let src = r#"
+pub fn main() {
+  let callback: fn(Int) -> String = todo
+  callback(1)
+}
+"#;
+    let project = TestProject::for_source(src);
+    let (updated_src, _) = apply_code_action(
+        GENERATE_FUNCTION,
+        &project,
+        Origin::Src,
+        LSP_TEST_ROOT_PACKAGE_NAME,
+        find_position_of("todo").to_selection(),
+    );
+
+    assert!(
+        updated_src.contains("callback: fn(Int) -> String = generated_function"),
+        "{updated_src}"
+    );
+    assert!(
+        updated_src.contains("fn generated_function(value: Int) -> String"),
+        "{updated_src}"
+    );
+}
+
+#[test]
 fn generate_function_works_with_invalid_call() {
     assert_code_action!(
         GENERATE_FUNCTION,
