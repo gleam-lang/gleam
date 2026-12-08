@@ -6932,6 +6932,50 @@ impl<'ast> ast::visit::Visit<'ast> for GenerateFunction<'ast> {
         ast::visit::visit_typed_expr_todo(self, location, message, kind, type_);
     }
 
+    fn visit_typed_constant_todo(
+        &mut self,
+        location: &'ast SrcSpan,
+        type_: &'ast Arc<Type>,
+        message: &'ast Option<Box<ast::TypedConstant>>,
+    ) {
+        let todo_range = self.edits.src_span_to_lsp_range(*location);
+        if within(self.params.range, todo_range) {
+            self.try_save_function_from_todo(*location, type_);
+        }
+
+        ast::visit::visit_typed_constant_todo(self, location, type_, message);
+    }
+
+    fn visit_typed_constant_record(
+        &mut self,
+        _location: &'ast SrcSpan,
+        _arguments_start_position: &'ast u32,
+        _module: &'ast Option<(EcoString, SrcSpan)>,
+        _name: &'ast EcoString,
+        arguments: &'ast Option<Vec<CallArg<ast::TypedConstant>>>,
+        _type_: &'ast Arc<Type>,
+        _field_map: &'ast Inferred<FieldMap>,
+        _record_constructor: &'ast Option<Box<ValueConstructor>>,
+    ) {
+        for argument in arguments.iter().flatten() {
+            let previous_name = self.todo_function_name;
+            self.todo_function_name = match &argument.value {
+                ast::TypedConstant::Todo { location, .. }
+                    if within(
+                        self.params.range,
+                        self.edits.src_span_to_lsp_range(*location),
+                    ) =>
+                {
+                    argument.label.as_deref()
+                }
+                _ => None,
+            };
+
+            self.visit_typed_constant(&argument.value);
+            self.todo_function_name = previous_name;
+        }
+    }
+
     fn visit_typed_function(&mut self, fun: &'ast TypedFunction) {
         self.last_visited_definition_end = Some(fun.end_position);
         ast::visit::visit_typed_function(self, fun);
