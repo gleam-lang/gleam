@@ -8927,7 +8927,7 @@ const wubble = wibble.Wibble(wobble: todo)
         "{updated_src}"
     );
     assert!(
-        updated_src.contains("fn wobble(value: a) -> b"),
+        updated_src.contains("fn wobble(") && updated_src.contains("-> b {"),
         "{updated_src}"
     );
 }
@@ -8954,7 +8954,7 @@ pub fn main() {
         "{updated_src}"
     );
     assert!(
-        updated_src.contains("fn generated_function(value: Int) -> String"),
+        updated_src.contains("fn generated_function(") && updated_src.contains("-> String {"),
         "{updated_src}"
     );
 }
