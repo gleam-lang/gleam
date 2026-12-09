@@ -13660,6 +13660,81 @@ fn wibble() -> Nil
 }
 
 #[test]
+fn generate_function_on_constant_todo_value() {
+    assert_code_action!(
+        GENERATE_FUNCTION,
+        "const wibble: fn(Int) -> String = todo",
+        find_position_of("todo").to_selection(),
+    );
+}
+
+#[test]
+fn generate_function_on_constant_record_todo_field() {
+    assert_code_action!(
+        GENERATE_FUNCTION,
+        "type Wibble {
+  Wibble(wib: fn(Int) -> Float)
+}
+
+const wibble = Wibble(wib: todo)",
+        find_position_of("todo").to_selection(),
+    );
+}
+
+#[test]
+fn generate_function_on_variable_record_todo_field() {
+    assert_code_action!(
+        GENERATE_FUNCTION,
+        "type Wibble {
+  Wibble(wib: fn(Int) -> Float)
+}
+
+pub fn go() {
+  let wibble = Wibble(wib: todo)
+}",
+        find_position_of("todo").to_selection(),
+    );
+}
+
+#[test]
+fn generate_function_on_todo_function_call_argument() {
+    let src = r#"import list
+
+pub fn go() {
+  list.map(["hello", "world"], todo)
+}"#;
+    assert_code_action!(
+        GENERATE_FUNCTION,
+        TestProject::for_source(src).add_module(
+            "list",
+            "pub fn map(list: List(a), with fun: fn(a) -> b) -> List(b) {
+  todo
+}"
+        ),
+        find_position_of("todo").to_selection()
+    );
+}
+
+#[test]
+fn generate_function_on_todo_function_call_argument_with_label() {
+    let src = r#"import list
+
+pub fn go() {
+  list.map(["hello", "world"], with: todo)
+}"#;
+    assert_code_action!(
+        GENERATE_FUNCTION,
+        TestProject::for_source(src).add_module(
+            "list",
+            "pub fn map(list: List(a), with fun: fn(a) -> b) -> List(b) {
+  todo
+}"
+        ),
+        find_position_of("todo").to_selection()
+    );
+}
+
+#[test]
 fn merge_case_branch() {
     assert_code_action!(
         MERGE_CASE_BRANCHES,
