@@ -3554,6 +3554,23 @@ pub fn main() {
 }
 
 #[test]
+fn mutually_recursive_function_is_impure_if_it_uses_let_assert() {
+    assert_no_warnings!(
+        r#"
+pub fn wibble(result: Result(a, b)) -> Nil {
+  let assert Ok(_) = result
+  wobble()
+}
+
+fn wobble() -> Nil {
+  wibble(Error(Nil))
+  Nil
+}
+"#
+    );
+}
+
+#[test]
 fn function_is_impure_if_uses_assert() {
     assert_no_warnings!(
         r#"

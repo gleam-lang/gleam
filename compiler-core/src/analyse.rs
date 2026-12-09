@@ -1596,7 +1596,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
             body_start: _,
             return_type: _,
             implementations,
-            purity,
+            purity: _,
         } = f;
         let (name_location, name) = name.as_ref().expect("A module's function must be named");
 
@@ -1690,7 +1690,8 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
             arity: arguments.len(),
             location: *location,
             implementations: *implementations,
-            purity: *purity,
+            // A recursive call can see this entry before the body is inferred.
+            purity: Purity::Unknown,
         };
         environment.insert_variable(
             name.clone(),
