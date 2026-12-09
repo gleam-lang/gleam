@@ -6829,18 +6829,15 @@ impl<'a> GenerateFunction<'a> {
         function_type: &Arc<Type>,
         given_arguments: Option<&'a [TypedCallArg]>,
     ) {
-        match function_type.fn_types() {
-            None => {}
-            Some((arguments_types, return_type)) => {
-                self.function_to_generate = Some(FunctionToGenerate {
-                    name,
-                    arguments_types,
-                    given_arguments,
-                    return_type,
-                    previous_definition_end: self.last_visited_definition_end,
-                    module: None,
-                });
-            }
+        if let Some((arguments_types, return_type)) = function_type.fn_types() {
+            self.function_to_generate = Some(FunctionToGenerate {
+                name,
+                arguments_types,
+                given_arguments,
+                return_type,
+                previous_definition_end: self.last_visited_definition_end,
+                module: None,
+            });
         }
     }
 
