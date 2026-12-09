@@ -128,10 +128,10 @@
 
   You are about to publish a release which makes a minor version bump.
 
-  Based on what I can see, the changes you've made indicate that this version
-  should be a major version bump instead, meaning the next version should be v2.0.0.
-  Unless you have a very good reason, you should follow semantic versioning
-  in your package versioning.
+  Based on changes to the public API in this version, this should be a major
+  version bump instead, meaning the next version should be v2.0.0. Unless you
+  have a very good reason, you should follow semantic versioning for your
+  package.
 
   Changes:
 
