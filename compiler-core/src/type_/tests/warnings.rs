@@ -3566,8 +3566,82 @@ fn wobble() -> Nil {
   wibble(Error(Nil))
   Nil
 }
+
+pub fn run() -> Nil {
+  wobble()
+  Nil
+}
 "#
     );
+}
+
+#[test]
+fn discarded_calls_to_pure_mutually_recursive_functions_are_warned() {
+    let src = r#"
+fn even(n: Int) -> Bool {
+  case n {
+    0 -> True
+    _ -> {
+      odd(n - 1)
+      !even(n - 1)
+    }
+  }
+}
+
+fn odd(n: Int) -> Bool {
+  case n {
+    0 -> False
+    _ -> n - 1 |> even
+  }
+}
+
+pub fn check() {
+  even(4)
+  odd(3)
+  Nil
+}
+"#;
+    assert_eq!(
+        unused_value_expressions(src),
+        ["odd(n - 1)", "even(4)", "odd(3)"]
+    );
+}
+
+#[test]
+fn returning_a_callback_in_a_recursive_group_is_pure() {
+    let src = r#"
+fn effect() -> Nil {
+  let _ = make_callback()
+  panic
+}
+
+pub fn make_callback() -> fn() -> Nil {
+  fn() { effect() }
+}
+
+pub fn check() {
+  make_callback()
+  fn() { effect() }()
+  Nil
+}
+"#;
+    assert_eq!(unused_value_expressions(src), ["make_callback()"]);
+}
+
+fn unused_value_expressions(src: &str) -> Vec<&str> {
+    let warnings = get_warnings(src, vec![], Target::Erlang, None);
+    warnings
+        .iter()
+        .map(|warning| match warning {
+            crate::warning::Warning::Type { warning, .. } => match warning.as_ref() {
+                Warning::UnusedValue { location } => src
+                    .get(location.start as usize..location.end as usize)
+                    .expect("warning location should be in the test source"),
+                _ => panic!("unexpected warning: {warning:?}"),
+            },
+            _ => panic!("unexpected warning: {warning:?}"),
+        })
+        .collect()
 }
 
 #[test]

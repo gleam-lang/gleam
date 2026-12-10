@@ -1024,6 +1024,15 @@ impl TypedExpr {
     /// Returns true if this function is guaranteed to not have any side
     /// effects.
     pub fn is_pure_value_constructor(&self) -> bool {
+        self.is_pure_value_constructor_with(&mut |function| {
+            function.called_function_purity().is_pure()
+        })
+    }
+
+    pub(crate) fn is_pure_value_constructor_with(
+        &self,
+        is_pure_call: &mut impl FnMut(&TypedExpr) -> bool,
+    ) -> bool {
         match self {
             TypedExpr::Int { .. }
             | TypedExpr::Float { .. }
@@ -1040,7 +1049,7 @@ impl TypedExpr {
             | TypedExpr::Fn { .. } => true,
 
             TypedExpr::NegateBool { value, .. } | TypedExpr::NegateInt { value, .. } => {
-                value.is_pure_value_constructor()
+                value.is_pure_value_constructor_with(is_pure_call)
             }
 
             // Just selecting a value from a module never has any effects. The
@@ -1056,28 +1065,32 @@ impl TypedExpr {
                 finally,
                 ..
             } => {
-                first_value.value.is_pure_value_constructor()
-                    && assignments
-                        .iter()
-                        .all(|(assignment, _)| assignment.value.is_pure_value_constructor())
-                    && finally.is_pure_value_constructor()
+                first_value
+                    .value
+                    .is_pure_value_constructor_with(is_pure_call)
+                    && assignments.iter().all(|(assignment, _)| {
+                        assignment
+                            .value
+                            .is_pure_value_constructor_with(is_pure_call)
+                    })
+                    && finally.is_pure_value_constructor_with(is_pure_call)
             }
 
             // A function is a pure value constructor if it is a record builder,
             // or the called function is understood to be pure. Also all of its
             // arguments must be pure value constructors!
             TypedExpr::Call { fun, arguments, .. } => {
-                (fun.is_record_literal() || fun.called_function_purity().is_pure())
+                (fun.is_record_literal() || is_pure_call(fun))
                     && arguments
                         .iter()
-                        .all(|argument| argument.value.is_pure_value_constructor())
+                        .all(|argument| argument.value.is_pure_value_constructor_with(is_pure_call))
             }
 
             // A block is pure if all the statements it's made of are pure.
             // For example `{ True 1 }`
-            TypedExpr::Block { statements, .. } => {
-                statements.iter().all(|s| s.is_pure_value_constructor())
-            }
+            TypedExpr::Block { statements, .. } => statements
+                .iter()
+                .all(|statement| statement.is_pure_value_constructor_with(is_pure_call)),
 
             // A case is pure if its subject and all its branches are.
             // For example:
@@ -1090,8 +1103,12 @@ impl TypedExpr {
             TypedExpr::Case {
                 subjects, clauses, ..
             } => {
-                subjects.iter().all(|s| s.is_pure_value_constructor())
-                    && clauses.iter().all(|c| c.then.is_pure_value_constructor())
+                subjects
+                    .iter()
+                    .all(|subject| subject.is_pure_value_constructor_with(is_pure_call))
+                    && clauses
+                        .iter()
+                        .all(|clause| clause.then.is_pure_value_constructor_with(is_pure_call))
             }
 
             // `panic`, `todo`, and placeholders are never considered pure value
@@ -1120,7 +1137,7 @@ impl TypedExpr {
         match self {
             TypedExpr::Var { constructor, .. } => constructor.called_function_purity(),
             TypedExpr::ModuleSelect { constructor, .. } => constructor.called_function_purity(),
-            TypedExpr::Fn { purity, .. } => *purity,
+            TypedExpr::Fn { purity, .. } => purity.clone(),
 
             // While we can infer the purity of some of these expressions, such
             // as `Case`, in this example:

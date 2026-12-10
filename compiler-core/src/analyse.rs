@@ -30,7 +30,7 @@ use crate::{
         ValueConstructorVariant, Warning,
         environment::*,
         error::{Error, FeatureKind, MissingAnnotation, Named, Problems, convert_unify_error},
-        expression::{ExprTyper, FunctionDefinition, Implementations, Purity},
+        expression::{ExprTyper, FunctionDefinition, Implementations, Purity, PurityTracker},
         fields::FieldMapBuilder,
         hydrator::Hydrator,
         prelude::*,
@@ -308,6 +308,8 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
                 }
             }
 
+            self.problems.resolve_function_purities();
+
             // Now that the entire group has been inferred, generalise their types.
             for inferred_constant in working_constants.drain(..) {
                 typed_constants.push(generalise_module_constant(inferred_constant, &mut env));
@@ -555,6 +557,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
             .get_variable(&name)
             .expect("Could not find preregistered type for function");
         let field_map = preregistered_fn.field_map().cloned();
+        let preregistered_purity = preregistered_fn.called_function_purity();
         let preregistered_type = preregistered_fn.type_.clone();
         let (prereg_arguments_types, prereg_return_type) = preregistered_type
             .fn_types()
@@ -680,7 +683,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
                 && expr_typer.environment.current_module == "gleam/dict"
                 && name == "do_fold"
             {
-                Purity::Impure
+                PurityTracker::new(Purity::Impure)
             } else {
                 expr_typer.purity
             };
@@ -720,10 +723,11 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
                     body,
                     implementations,
                     Version::new(1, 0, 0),
-                    Purity::Impure,
+                    PurityTracker::new(Purity::Impure),
                 )
             }
         };
+        let purity = purity.finish(Some(preregistered_purity), &mut self.problems);
 
         if required_version > self.minimum_required_version {
             self.minimum_required_version = required_version;
@@ -787,7 +791,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
             arity: typed_arguments.len(),
             location,
             implementations,
-            purity,
+            purity: purity.clone(),
         };
 
         environment.insert_variable(
@@ -1690,8 +1694,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
             arity: arguments.len(),
             location: *location,
             implementations: *implementations,
-            // A recursive call can see this entry before the body is inferred.
-            purity: Purity::Unknown,
+            purity: Purity::pending(),
         };
         environment.insert_variable(
             name.clone(),
@@ -1953,6 +1956,7 @@ fn generalise_function(
         implementations,
         purity,
     } = function;
+    let purity = purity.resolved().clone();
 
     let (name_location, name) = name.expect("Function in a definition must be named");
 
@@ -1980,7 +1984,7 @@ fn generalise_function(
         arity: arguments.len(),
         location,
         implementations,
-        purity,
+        purity: purity.clone(),
     };
     environment.insert_variable(
         name.clone(),

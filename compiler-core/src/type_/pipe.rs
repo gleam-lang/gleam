@@ -103,8 +103,7 @@ impl<'a, 'b, 'c> PipeTyper<'a, 'b, 'c> {
                         CallKind::Function,
                     );
 
-                    self.expr_typer.purity =
-                        self.expr_typer.purity.merge(func.called_function_purity());
+                    self.expr_typer.purity.call(func.called_function_purity());
 
                     let kind = match kind {
                         FunctionLiteralKind::Capture { hole } => {
@@ -143,7 +142,7 @@ impl<'a, 'b, 'c> PipeTyper<'a, 'b, 'c> {
                             // We are calling the return value of another function.
                             // Without lifting purity tracking into the type system,
                             // we have no idea whether it's pure or not!
-                            self.expr_typer.purity = self.expr_typer.purity.merge(Purity::Unknown);
+                            self.expr_typer.purity.call(Purity::Unknown);
 
                             // This syntax is deprecated.
                             self.expr_typer
@@ -158,8 +157,7 @@ impl<'a, 'b, 'c> PipeTyper<'a, 'b, 'c> {
 
                         // Rewrite as right(left, ..args)
                         _ => {
-                            self.expr_typer.purity =
-                                self.expr_typer.purity.merge(fun.called_function_purity());
+                            self.expr_typer.purity.call(fun.called_function_purity());
                             (
                                 PipelineAssignmentKind::FirstArgument {
                                     second_argument: arguments.first().map(|arg| arg.location),
@@ -176,7 +174,7 @@ impl<'a, 'b, 'c> PipeTyper<'a, 'b, 'c> {
                     expression: None,
                     message,
                 } => {
-                    self.expr_typer.purity = Purity::Impure;
+                    self.expr_typer.mark_impure();
                     self.expr_typer
                         .environment
                         .references
@@ -372,10 +370,9 @@ impl<'a, 'b, 'c> PipeTyper<'a, 'b, 'c> {
         let function_location = function.location();
         let function = Box::new(self.infer_called(function, 1));
 
-        self.expr_typer.purity = self
-            .expr_typer
+        self.expr_typer
             .purity
-            .merge(function.called_function_purity());
+            .call(function.called_function_purity());
 
         let return_type = self.expr_typer.new_unbound_var();
         // Ensure that the function accepts one argument of the correct type

@@ -4812,15 +4812,23 @@ impl TypedStatement {
         }
     }
 
-    fn is_pure_value_constructor(&self) -> bool {
+    fn is_pure_value_constructor_with(
+        &self,
+        is_pure_call: &mut impl FnMut(&TypedExpr) -> bool,
+    ) -> bool {
         match self {
-            Statement::Expression(expression) => expression.is_pure_value_constructor(),
+            Statement::Expression(expression) => {
+                expression.is_pure_value_constructor_with(is_pure_call)
+            }
             Statement::Assignment(assignment) => {
                 // A let assert is not considered a pure value constructor
                 // as it could crash the program!
-                !assignment.kind.is_assert() && assignment.value.is_pure_value_constructor()
+                !assignment.kind.is_assert()
+                    && assignment
+                        .value
+                        .is_pure_value_constructor_with(is_pure_call)
             }
-            Statement::Use(Use { call, .. }) => call.is_pure_value_constructor(),
+            Statement::Use(Use { call, .. }) => call.is_pure_value_constructor_with(is_pure_call),
             // Assert statements by definition are not pure
             Statement::Assert(_) => false,
         }
