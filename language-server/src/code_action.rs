@@ -6685,11 +6685,16 @@ pub struct GenerateFunction<'a> {
     edits: TextEdits<'a>,
     last_visited_definition_end: Option<u32>,
     function_to_generate: Option<FunctionToGenerate<'a>>,
+    /// If this code action is triggered from hovering a `todo`, we need the
+    /// location of that `todo` in order to replace it with a reference to the
+    /// new function.
+    todo_location: Option<SrcSpan>,
+    todo_replacement_inferred_name: Option<&'a str>,
 }
 
 struct FunctionToGenerate<'a> {
     module: Option<&'a str>,
-    name: &'a str,
+    name: Option<&'a str>,
     arguments_types: Vec<Arc<Type>>,
 
     /// The arguments actually supplied as input to the function, if any.
@@ -6715,6 +6720,8 @@ impl<'a> GenerateFunction<'a> {
             edits: TextEdits::new(line_numbers),
             last_visited_definition_end: None,
             function_to_generate: None,
+            todo_location: None,
+            todo_replacement_inferred_name: None,
         }
     }
 
@@ -6765,10 +6772,25 @@ impl<'a> GenerateFunction<'a> {
             ..
         } = function_to_generate;
 
+        // If the inferred name is already used, we shouldn't make a function
+        // with that name.
+        if let Some(inferred_name) = self.todo_replacement_inferred_name
+            && self.module.ast.type_info.values.contains_key(inferred_name)
+        {
+            self.todo_replacement_inferred_name = None
+        }
+
+        let name = name
+            .or(self.todo_replacement_inferred_name)
+            .map(EcoString::from)
+            .unwrap_or(find_new_function_name(|s| {
+                !self.module.ast.type_info.values.contains_key(s)
+            }));
+
         // This might be triggered on variants as well, in that case we don't
         // want to offer this action. The "generate variant" action will be
         // offered instead.
-        if !is_valid_lowercase_name(name) {
+        if !is_valid_lowercase_name(&name) {
             return vec![];
         }
 
@@ -6811,6 +6833,10 @@ impl<'a> GenerateFunction<'a> {
             format!("\n\n{publicity}fn {name}({arguments}) -> {return_type} {{\n  todo\n}}"),
         );
 
+        if let Some(todo_location) = self.todo_location {
+            self.edits.replace(todo_location, name.into());
+        }
+
         let Some(uri) = url_from_path(module.input_path.as_str()) else {
             return Vec::new();
         };
@@ -6825,7 +6851,7 @@ impl<'a> GenerateFunction<'a> {
 
     fn try_save_function_to_generate(
         &mut self,
-        name: &'a EcoString,
+        name: Option<&'a str>,
         function_type: &Arc<Type>,
         given_arguments: Option<&'a [TypedCallArg]>,
     ) {
@@ -6852,7 +6878,7 @@ impl<'a> GenerateFunction<'a> {
             && is_valid_lowercase_name(name)
         {
             self.function_to_generate = Some(FunctionToGenerate {
-                name,
+                name: Some(name),
                 arguments_types,
                 given_arguments,
                 return_type,
@@ -6887,7 +6913,7 @@ impl<'ast> ast::visit::Visit<'ast> for GenerateFunction<'ast> {
                     self.try_save_function_from_other_module(module_name, label, type_, None);
                 }
                 Some(InvalidExpression::UnknownVariable { name }) => {
-                    self.try_save_function_to_generate(name, type_, None);
+                    self.try_save_function_to_generate(Some(name), type_, None);
                 }
                 None => {}
             }
@@ -6911,7 +6937,7 @@ impl<'ast> ast::visit::Visit<'ast> for GenerateFunction<'ast> {
                     self.try_save_function_from_other_module(module_name, label, type_, None);
                 }
                 InvalidExpression::UnknownVariable { name } => {
-                    self.try_save_function_to_generate(name, type_, None);
+                    self.try_save_function_to_generate(Some(name), type_, None);
                 }
             }
         }
@@ -6952,7 +6978,7 @@ impl<'ast> ast::visit::Visit<'ast> for GenerateFunction<'ast> {
                     extra_information: Some(InvalidExpression::UnknownVariable { name }),
                     location: _,
                 } => {
-                    return self.try_save_function_to_generate(name, type_, Some(arguments));
+                    return self.try_save_function_to_generate(Some(name), type_, Some(arguments));
                 }
                 TypedExpr::Int { .. }
                 | TypedExpr::Float { .. }
@@ -6988,6 +7014,133 @@ impl<'ast> ast::visit::Visit<'ast> for GenerateFunction<'ast> {
             arguments,
             argument_parentheses,
         );
+    }
+
+    fn visit_typed_call_arg(&mut self, arg: &'ast TypedCallArg) {
+        if let Some(ref label) = arg.label
+            && within(
+                self.params.range,
+                self.edits.src_span_to_lsp_range(arg.location),
+            )
+        {
+            self.todo_replacement_inferred_name = Some(label)
+        }
+
+        ast::visit::visit_typed_call_arg(self, arg);
+    }
+
+    fn visit_typed_constant_record(
+        &mut self,
+        _location: &'ast SrcSpan,
+        _arguments_start_position: &'ast u32,
+        _module: &'ast Option<(EcoString, SrcSpan)>,
+        _name: &'ast EcoString,
+        arguments: &'ast Option<Vec<CallArg<ast::TypedConstant>>>,
+        _type_: &'ast Arc<Type>,
+        _field_map: &'ast Inferred<FieldMap>,
+        _record_constructor: &'ast Option<Box<ValueConstructor>>,
+    ) {
+        for argument in arguments.iter().flatten() {
+            if let Some(ref label) = argument.label
+                && within(
+                    self.params.range,
+                    self.edits.src_span_to_lsp_range(argument.location),
+                )
+            {
+                self.todo_replacement_inferred_name = Some(label);
+            }
+
+            self.visit_typed_constant(&argument.value);
+        }
+    }
+
+    fn visit_typed_constant_record_update(
+        &mut self,
+        _location: &'ast SrcSpan,
+        _constructor_location: &'ast SrcSpan,
+        _module: &'ast Option<(EcoString, SrcSpan)>,
+        _name: &'ast EcoString,
+        _record: &'ast ast::RecordBeingUpdated<ast::TypedConstant>,
+        arguments: &'ast [ast::RecordUpdateArg<ast::TypedConstant>],
+        _type_: &'ast Arc<Type>,
+        _field_map: &'ast Inferred<FieldMap>,
+    ) {
+        for argument in arguments {
+            if within(
+                self.params.range,
+                self.edits.src_span_to_lsp_range(argument.location),
+            ) {
+                self.todo_replacement_inferred_name = Some(&argument.label);
+            }
+
+            self.visit_typed_constant(&argument.value);
+        }
+    }
+
+    fn visit_typed_constant_todo(
+        &mut self,
+        location: &'ast SrcSpan,
+        type_: &'ast Arc<Type>,
+        _message: &'ast Option<Box<ast::TypedConstant>>,
+    ) {
+        if let Type::Var { type_ } = type_.as_ref()
+            && let TypeVar::Link { type_ } = &*type_.borrow()
+            && let Type::Fn { .. } = type_.as_ref()
+            && within(
+                self.params.range,
+                self.edits.src_span_to_lsp_range(*location),
+            )
+        {
+            self.todo_location = Some(*location);
+            self.try_save_function_to_generate(None, type_, None);
+        }
+    }
+
+    fn visit_typed_expr_record_update(
+        &mut self,
+        _location: &'ast SrcSpan,
+        _spread_start: &'ast u32,
+        _type_: &'ast Arc<Type>,
+        updated_record: &'ast TypedExpr,
+        _updated_record_assigned_name: &'ast Option<EcoString>,
+        constructor: &'ast TypedExpr,
+        arguments: &'ast [TypedCallArg],
+    ) {
+        self.visit_typed_expr(constructor);
+        self.visit_typed_expr(updated_record);
+
+        for argument in arguments {
+            if let Some(ref label) = argument.label
+                && within(
+                    self.params.range,
+                    self.edits.src_span_to_lsp_range(argument.location),
+                )
+            {
+                self.todo_replacement_inferred_name = Some(label);
+            }
+
+            self.visit_typed_call_arg(argument);
+        }
+    }
+
+    fn visit_typed_expr_todo(
+        &mut self,
+        location: &'ast SrcSpan,
+        _message: &'ast Option<Box<TypedExpr>>,
+        _kind: &'ast TodoKind,
+        type_: &'ast Arc<Type>,
+    ) {
+        if let Type::Var { type_ } = type_.as_ref()
+            && let TypeVar::Link { type_ } = &*type_.borrow()
+            && let Type::Fn { .. } = type_.as_ref()
+            && within(
+                self.params.range,
+                self.edits.src_span_to_lsp_range(*location),
+            )
+        {
+            self.todo_location = Some(*location);
+            self.try_save_function_to_generate(None, type_, None);
+        }
     }
 }
 
@@ -11250,21 +11403,8 @@ impl<'a> ExtractFunction<'a> {
         action
     }
 
-    /// Choose a suitable name for an extracted function to make sure it doesn't
-    /// clash with existing functions defined in the module and cause an error.
     fn function_name(&self) -> EcoString {
-        if !self.module.ast.type_info.values.contains_key("function") {
-            return "function".into();
-        }
-
-        let mut number = 2;
-        loop {
-            let name = eco_format!("function_{number}");
-            if !self.module.ast.type_info.values.contains_key(&name) {
-                return name;
-            }
-            number += 1;
-        }
+        find_new_function_name(|s| !self.module.ast.type_info.values.contains_key(s))
     }
 
     /// For anonymous functions that do not capture any variables from an outer scope.
@@ -11841,6 +11981,26 @@ impl<'a> ExtractFunction<'a> {
                     && !completely_within(selected_range, statement_range)
             }
         }
+    }
+}
+
+/// Choose a suitable name for creating a new function to make sure it doesn't
+/// clash with existing functions defined in the module and cause an error.
+fn find_new_function_name<E>(is_used_name: E) -> EcoString
+where
+    E: Fn(&str) -> bool,
+{
+    if is_used_name("function") {
+        return "function".into();
+    }
+
+    let mut number = 2;
+    loop {
+        let name = eco_format!("function_{number}");
+        if is_used_name(&name) {
+            return name;
+        }
+        number += 1;
     }
 }
 

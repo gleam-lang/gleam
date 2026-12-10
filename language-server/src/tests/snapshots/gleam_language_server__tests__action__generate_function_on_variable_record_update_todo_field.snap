@@ -1,0 +1,29 @@
+---
+source: language-server/src/tests/action.rs
+expression: "type Wibble {\n  Wibble(wob: Nil, wib: fn(Int) -> Float)\n}\n\npub fn go() {\n  let wibble = Wibble(wob: Nil, wib: fn(_) { 0.0 })\n  let wobble = Wibble(..wibble, wib: todo)\n}"
+---
+----- BEFORE ACTION
+type Wibble {
+  Wibble(wob: Nil, wib: fn(Int) -> Float)
+}
+
+pub fn go() {
+  let wibble = Wibble(wob: Nil, wib: fn(_) { 0.0 })
+  let wobble = Wibble(..wibble, wib: todo)
+                                     ↑    
+}
+
+
+----- AFTER ACTION
+type Wibble {
+  Wibble(wob: Nil, wib: fn(Int) -> Float)
+}
+
+pub fn go() {
+  let wibble = Wibble(wob: Nil, wib: fn(_) { 0.0 })
+  let wobble = Wibble(..wibble, wib: wib)
+}
+
+fn wib(int: Int) -> Float {
+  todo
+}

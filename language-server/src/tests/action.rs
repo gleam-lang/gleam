@@ -13682,6 +13682,24 @@ const wibble = Wibble(wib: todo)",
 }
 
 #[test]
+fn generate_function_on_constant_record_update_todo_field() {
+    assert_code_action!(
+        GENERATE_FUNCTION,
+        "type Wibble {
+  Wibble(wob: Nil, wib: fn(Int) -> Float)
+}
+
+const wibble = Wibble(wob: Nil, wib: go)
+const wobble = Wibble(..wibble, wib: todo)
+
+fn go(_) {
+    0.0
+}",
+        find_position_of("todo").to_selection(),
+    );
+}
+
+#[test]
 fn generate_function_on_variable_record_todo_field() {
     assert_code_action!(
         GENERATE_FUNCTION,
@@ -13691,6 +13709,22 @@ fn generate_function_on_variable_record_todo_field() {
 
 pub fn go() {
   let wibble = Wibble(wib: todo)
+}",
+        find_position_of("todo").to_selection(),
+    );
+}
+
+#[test]
+fn generate_function_on_variable_record_update_todo_field() {
+    assert_code_action!(
+        GENERATE_FUNCTION,
+        "type Wibble {
+  Wibble(wob: Nil, wib: fn(Int) -> Float)
+}
+
+pub fn go() {
+  let wibble = Wibble(wob: Nil, wib: fn(_) { 0.0 })
+  let wobble = Wibble(..wibble, wib: todo)
 }",
         find_position_of("todo").to_selection(),
     );
