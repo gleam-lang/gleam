@@ -17062,3 +17062,54 @@ fn go() {
         find_position_of("1").to_selection()
     );
 }
+
+#[test]
+fn wrap_ok_function_return_test() {
+    assert_code_action!(
+        WRAP_IN_OK,
+        "fn wibble(_arg) -> Int {
+  1
+}
+
+fn go() -> Result(Int, Nil) {
+    wibble(2)
+}",
+        find_position_of("2").to_selection()
+    );
+}
+
+#[test]
+fn wrap_ok_function_argument_from_function_return_test() {
+    assert_code_action!(
+        WRAP_IN_OK,
+        "fn wibble(_arg) -> Int {
+  1
+}
+
+fn wobble(res: Result(Int, Nil)) -> Int {
+  todo
+}
+
+fn go() {
+    wobble(wibble(2))
+}",
+        find_position_of("2").to_selection()
+    );
+}
+
+#[test]
+fn wrap_ok_custom_type_variant_test() {
+    assert_code_action!(
+        WRAP_IN_OK,
+        "type Wibble { Wibble }
+
+fn wobble(arg: Result(Wibble, Nil)) {
+  todo
+}
+
+fn go() {
+  wobble(Wibble)
+}",
+        find_position_of("Wibble").nth_occurrence(4).to_selection()
+    );
+}
