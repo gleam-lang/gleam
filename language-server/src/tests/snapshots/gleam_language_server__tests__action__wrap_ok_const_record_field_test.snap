@@ -1,0 +1,19 @@
+---
+source: language-server/src/tests/action.rs
+expression: "type Wibble {\n  Wibble(field: Result(Int, Nil))\n}\n\nconst wibble = Wibble(field: 1)"
+---
+----- BEFORE ACTION
+type Wibble {
+  Wibble(field: Result(Int, Nil))
+}
+
+const wibble = Wibble(field: 1)
+                             ↑ 
+
+
+----- AFTER ACTION
+type Wibble {
+  Wibble(field: Result(Int, Nil))
+}
+
+const wibble = Wibble(field: Ok(1))
