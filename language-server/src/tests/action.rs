@@ -215,6 +215,8 @@ fn generate_variant_message(type_name: &str) -> String {
     format!("Generate `{type_name}` variant")
 }
 const EXTRACT_RECORD: &str = "Extract record";
+const WRAP_IN_OK: &str = "Wrap in Ok";
+const WRAP_IN_ERROR: &str = "Wrap in Error";
 
 macro_rules! assert_code_action {
     ($title:expr, $code:literal, $range_selector:expr $(,)?) => {
@@ -16946,5 +16948,117 @@ pub type Book {
 "#,
         find_position_of("copies_sold")
             .select_until(find_position_of("copyright_year: Int,").under_char(','))
+    );
+}
+
+#[test]
+fn wrap_in_ok_function_value_test() {
+    assert_code_action!(
+        WRAP_IN_OK,
+        "fn go() -> Result(Int, Nil) {
+ 1
+}",
+        find_position_of("1").to_selection()
+    );
+}
+
+#[test]
+fn wrap_in_error_function_value_test() {
+    assert_code_action!(
+        WRAP_IN_ERROR,
+        "fn go() -> Result(Int, Nil) {
+ Nil
+}",
+        find_position_of("Nil").nth_occurrence(2).to_selection()
+    );
+}
+
+#[test]
+fn wrap_ok_const_value_test() {
+    assert_code_action!(
+        WRAP_IN_OK,
+        "const wibble: Result(Int, Nil) = 1",
+        find_position_of("1").to_selection()
+    );
+}
+
+#[test]
+fn wrap_ok_const_record_field_test() {
+    assert_code_action!(
+        WRAP_IN_OK,
+        "type Wibble {
+  Wibble(field: Result(Int, Nil))
+}
+
+const wibble = Wibble(field: 1)",
+        find_position_of("1").to_selection()
+    );
+}
+
+#[test]
+fn wrap_ok_variable_value_test() {
+    assert_code_action!(
+        WRAP_IN_OK,
+        "fn go() {
+  let wibble: Result(Int, Nil) = 1
+}",
+        find_position_of("1").to_selection()
+    );
+}
+
+#[test]
+fn wrap_ok_function_argument_test() {
+    assert_code_action!(
+        WRAP_IN_OK,
+        "fn wibble(int: Result(Int, Nil)) {
+  todo
+}
+
+fn go() {
+    wibble(1)
+}",
+        find_position_of("1").to_selection()
+    );
+}
+
+#[test]
+fn wrap_ok_variable_use_test() {
+    assert_code_action!(
+        WRAP_IN_OK,
+        "fn used(fun: fn() -> Result(Int, Nil)) {
+  todo
+}
+
+fn side_effect() -> Nil {
+  todo
+}
+
+fn go() {
+  use <- used()
+
+  side_effect()
+  let _wobble = Nil
+
+  1
+}",
+        find_position_of("1").to_selection()
+    );
+}
+
+#[test]
+fn wrap_ok_block_test() {
+    assert_code_action!(
+        WRAP_IN_OK,
+        "fn side_effect() -> Nil {
+  todo
+}
+
+fn go() {
+  let wibble: Result(Int, Nil) = {
+    side_effect()
+    1
+  }
+}",
+        find_position_of("1").to_selection()
     );
 }

@@ -484,6 +484,11 @@
 
   ([0xda157](https://github.com/0xda157))
 
+- Added a new code action to wrap expressions in `Ok()` or `Error()` when the
+  expected type is `Result` and the given type matches the `Ok` or the `Error`
+  type, respectively.
+  ([Hari Mohan](https://github.com/seafoamteal) and [0xda157](https://github.com/0xda157))
+
 ### Formatter
 
 - The formatter now inserts `todo`s after comments in an empty function body,
