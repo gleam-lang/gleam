@@ -745,7 +745,7 @@ fn retired_release(
     requirements: Vec<(&str, &str)>,
     reason: hexpm::RetirementReason,
     message: &str,
-) -> Release<()> {
+) -> Release {
     Release {
         retirement_status: Some(RetirementStatus {
             reason,
@@ -754,7 +754,7 @@ fn retired_release(
         ..release(version, requirements)
     }
 }
-fn release(version: &str, requirements: Vec<(&str, &str)>) -> Release<()> {
+fn release(version: &str, requirements: Vec<(&str, &str)>) -> Release {
     release_with_optional(version, requirements, vec![])
 }
 
@@ -762,7 +762,7 @@ fn release_with_optional(
     version: &str,
     requirements: Vec<(&str, &str)>,
     optional_requirements: Vec<(&str, &str)>,
-) -> Release<()> {
+) -> Release {
     let mut all_requirements = HashMap::new();
 
     for (name, range) in requirements {
@@ -793,11 +793,10 @@ fn release_with_optional(
         retirement_status: None,
         outer_checksum: vec![1, 2, 3],
         security_advisories: vec![],
-        meta: (),
     }
 }
 
-fn remote(dependencies: Vec<(&str, Vec<Release<()>>)>) -> Remote {
+fn remote(dependencies: Vec<(&str, Vec<Release>)>) -> Remote {
     let mut deps = HashMap::new();
     for (package, releases) in dependencies {
         let _ = deps.insert(

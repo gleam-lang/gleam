@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021 The Gleam contributors
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::Result;
@@ -622,6 +622,7 @@ pub struct Resolved {
     pub manifest: Manifest,
     pub package_changes: PackageChanges,
     pub requirements_changed: bool,
+    pub packages_needing_metadata: HashSet<EcoString>,
 }
 
 #[derive(Debug)]
@@ -657,7 +658,10 @@ impl Resolved {
         self.requirements_changed || self.package_changes.any_changes()
     }
 
-    pub fn all_added(manifest: Manifest) -> Resolved {
+    pub fn all_added(
+        manifest: Manifest,
+        packages_needing_metadata: HashSet<EcoString>,
+    ) -> Resolved {
         let added = manifest
             .packages
             .iter()
@@ -666,6 +670,7 @@ impl Resolved {
         Self {
             manifest,
             requirements_changed: true,
+            packages_needing_metadata,
             package_changes: PackageChanges {
                 added,
                 changed: vec![],
@@ -679,6 +684,7 @@ impl Resolved {
         Self {
             manifest,
             requirements_changed: false,
+            packages_needing_metadata: HashSet::new(),
             package_changes: PackageChanges {
                 added: vec![],
                 changed: vec![],

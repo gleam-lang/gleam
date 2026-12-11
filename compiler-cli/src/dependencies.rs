@@ -9,7 +9,6 @@ use std::{
     io::ErrorKind,
     process::Command,
     rc::Rc,
-    time::Instant,
 };
 
 use camino::{Utf8Path, Utf8PathBuf};
@@ -96,23 +95,25 @@ pub fn tree(paths: &ProjectPaths, options: TreeOptions) -> Result<()> {
     let mut packages = manifest.packages.iter().cloned().collect_vec();
     packages.push(root_package);
 
-    list_package_and_dependencies_tree(std::io::stdout(), options, packages.clone(), config.name)
+    list_package_and_dependencies_tree(std::io::stdout(), options, packages, config.name)
 }
 
 fn get_manifest_details(paths: &ProjectPaths) -> Result<(PackageConfig, Manifest)> {
     let runtime = tokio::runtime::Runtime::new().expect("Unable to start Tokio async runtime");
-    let config = crate::config::root_config(paths)?;
     let package_fetcher = HttpPackageFetcher::new(runtime.handle().clone());
+    resolve_project_packages(paths, &package_fetcher)
+}
+
+fn resolve_project_packages(
+    paths: &ProjectPaths,
+    package_fetcher: &HttpPackageFetcher,
+) -> Result<(PackageConfig, Manifest)> {
+    let config = crate::config::root_config(paths)?;
     let dependency_manager = DependencyManagerConfig {
         use_manifest: UseManifest::Yes,
         check_major_versions: CheckMajorVersions::No,
     }
-    .into_dependency_manager(
-        runtime.handle().clone(),
-        package_fetcher,
-        cli::Reporter::new(),
-        Mode::Dev,
-    );
+    .into_dependency_manager(package_fetcher, cli::Reporter::new(), Mode::Dev);
     let manifest = dependency_manager
         .resolve_versions(paths, &config, Vec::new())?
         .manifest;
@@ -222,16 +223,15 @@ fn list_dependencies_tree(
 }
 
 pub fn outdated(paths: &ProjectPaths) -> Result<()> {
-    let (_, manifest) = get_manifest_details(paths)?;
+    let runtime = tokio::runtime::Runtime::new().expect("Unable to start Tokio async runtime");
+    let package_fetcher = HttpPackageFetcher::new(runtime.handle().clone());
+    let (_, manifest) = resolve_project_packages(paths, &package_fetcher)?;
 
     let total_packages = manifest
         .packages
         .iter()
         .filter(|package| package.is_hex())
         .count();
-
-    let runtime = tokio::runtime::Runtime::new().expect("Unable to start Tokio async runtime");
-    let package_fetcher = HttpPackageFetcher::new(runtime.handle().clone());
 
     let version_updates = dependency::get_available_updates(&manifest, &package_fetcher);
 
@@ -244,9 +244,9 @@ pub fn outdated(paths: &ProjectPaths) -> Result<()> {
 }
 
 pub fn audit(paths: &ProjectPaths, format: AuditOutputFormat) -> Result<i32> {
-    let (_, manifest) = get_manifest_details(paths)?;
     let runtime = tokio::runtime::Runtime::new().expect("Unable to start Tokio async runtime");
     let package_fetcher = HttpPackageFetcher::new(runtime.handle().clone());
+    let (_, manifest) = resolve_project_packages(paths, &package_fetcher)?;
     let audit = Audit::audit_manifest(&manifest.packages, &package_fetcher)?;
 
     print!("{}", audit.as_output(format));
@@ -445,14 +445,14 @@ pub fn resolve_and_download<Telem: Telemetry>(
     let runtime = tokio::runtime::Runtime::new().expect("Unable to start Tokio async runtime");
     let package_fetcher = HttpPackageFetcher::new(runtime.handle().clone());
 
-    let dependency_manager = config.into_dependency_manager(
-        runtime.handle().clone(),
-        package_fetcher,
-        telemetry,
-        Mode::Dev,
-    );
+    let dependency_manager = config.into_dependency_manager(package_fetcher, telemetry, Mode::Dev);
 
-    dependency_manager.resolve_and_download_versions(paths, new_package, packages_to_update)
+    dependency_manager.resolve_and_download_versions(
+        runtime.handle(),
+        paths,
+        new_package,
+        packages_to_update,
+    )
 }
 
 fn format_versions_and_extract_longest_parts(
@@ -496,62 +496,35 @@ fn pretty_print_outdated_versions(
     }
 }
 
-async fn add_missing_packages<Telem: Telemetry>(
+fn hex_downloader(paths: &ProjectPaths) -> hex::Downloader {
+    let fs = ProjectIO::boxed();
+    hex::Downloader::new(
+        fs.clone(),
+        fs,
+        HttpClient::boxed(),
+        Untar::boxed(),
+        crate::hex::read_env_readonly_api_key(),
+        paths.clone(),
+    )
+}
+
+async fn add_missing_packages<'a>(
     paths: &ProjectPaths,
-    fs: Box<ProjectIO>,
-    manifest: &Manifest,
-    local: &LocalPackages,
-    project_name: EcoString,
-    telemetry: &Telem,
+    downloader: &hex::Downloader,
+    missing_hex_packages: impl Iterator<Item = &'a ManifestPackage>,
+    missing_git_packages: &[ManifestPackage],
+    project_name: &str,
 ) -> Result<(), Error> {
-    let missing_packages = local.missing_local_packages(manifest, &project_name);
+    downloader
+        .download_hex_packages(missing_hex_packages, project_name)
+        .await?;
+    for package in missing_git_packages {
+        let ManifestPackageSource::Git { repo, commit, path } = &package.source else {
+            continue;
+        };
 
-    let mut num_to_download = 0;
-
-    let missing_git_packages = missing_packages
-        .iter()
-        .copied()
-        .filter(|package| package.is_git())
-        .inspect(|_| {
-            num_to_download += 1;
-        })
-        .collect_vec();
-
-    let mut missing_hex_packages = missing_packages
-        .iter()
-        .copied()
-        .filter(|package| package.is_hex())
-        .inspect(|_| {
-            num_to_download += 1;
-        })
-        .peekable();
-
-    // If we need to download at-least one package
-    if missing_hex_packages.peek().is_some() || !missing_git_packages.is_empty() {
-        let http = HttpClient::boxed();
-        let downloader = hex::Downloader::new(
-            fs.clone(),
-            fs,
-            http,
-            Untar::boxed(),
-            crate::hex::read_env_readonly_api_key(),
-            paths.clone(),
-        );
-        let start = Instant::now();
-        telemetry.downloading_package("packages");
-        downloader
-            .download_hex_packages(missing_hex_packages, &project_name)
-            .await?;
-        for package in missing_git_packages {
-            let ManifestPackageSource::Git { repo, commit, path } = &package.source else {
-                continue;
-            };
-
-            let checkout =
-                download_git_package(&package.name, repo, commit, path.as_deref(), paths)?;
-            checkout.cleanup()?;
-        }
-        telemetry.packages_downloaded(start, num_to_download);
+        let checkout = download_git_package(&package.name, repo, commit, path.as_deref(), paths)?;
+        checkout.cleanup()?;
     }
 
     Ok(())
@@ -939,7 +912,6 @@ impl ProvidedPackage {
             retirement_status: None,
             outer_checksum: vec![],
             security_advisories: vec![],
-            meta: (),
         };
         hexpm::Package {
             name: name.as_str().into(),
@@ -1686,14 +1658,6 @@ fn find_deps_to_unlock(
         .collect()
 }
 
-/// The parts of a resolved Hex package taken from the verified registry
-/// metadata.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct VerifiedRelease {
-    outer_checksum: Vec<u8>,
-    requirements: Vec<EcoString>,
-}
-
 /// Collect the signed release details for each resolved Hex package. The
 /// verified `hexpm::Package` was fetched and its signature checked during
 /// resolution. Local and git packages are provided directly and carry no Hex
@@ -1702,7 +1666,7 @@ fn verified_releases(
     package_fetcher: &impl dependency::PackageFetcher,
     resolved: &dependency::PackageVersions,
     provided: &HashMap<EcoString, ProvidedPackage>,
-) -> Result<HashMap<String, VerifiedRelease>> {
+) -> Result<HashMap<String, ManifestPackage>> {
     resolved
         .iter()
         .filter(|(name, _)| !provided.contains_key(name.as_str()))
@@ -1740,51 +1704,22 @@ fn verified_releases(
                 .collect();
             Ok((
                 name.clone(),
-                VerifiedRelease {
-                    outer_checksum: release.outer_checksum.clone(),
+                ManifestPackage {
+                    name: name.as_str().into(),
+                    version: version.clone(),
+                    build_tools: vec![],
+                    otp_app: None,
                     requirements,
+                    source: ManifestPackageSource::Hex {
+                        outer_checksum: Base16Checksum(release.outer_checksum.clone()),
+                    },
                 },
             ))
         })
         .collect()
 }
 
-async fn lookup_hex_package(
-    name: String,
-    version: Version,
-    verified: VerifiedRelease,
-    credentials: Option<&hexpm::Credentials>,
-) -> Result<ManifestPackage> {
-    let config = hexpm::Config::new();
-    let release =
-        hex::get_package_release(&name, &version, credentials, &config, &HttpClient::new()).await?;
-    Ok(hex_manifest_package(name, version, verified, release.meta))
-}
-
-fn hex_manifest_package(
-    name: String,
-    version: Version,
-    verified: VerifiedRelease,
-    meta: hexpm::ReleaseMeta,
-) -> ManifestPackage {
-    let build_tools = meta
-        .build_tools
-        .iter()
-        .map(|tool| EcoString::from(tool.as_str()))
-        .collect_vec();
-    ManifestPackage {
-        name: name.into(),
-        version,
-        otp_app: Some(meta.app.into()),
-        build_tools,
-        requirements: verified.requirements,
-        source: ManifestPackageSource::Hex {
-            outer_checksum: Base16Checksum(verified.outer_checksum),
-        },
-    }
-}
-
-struct HttpPackageFetcher {
+pub struct HttpPackageFetcher {
     runtime_cache: RefCell<HashMap<String, Rc<hexpm::Package>>>,
     runtime: tokio::runtime::Handle,
     http: HttpClient,

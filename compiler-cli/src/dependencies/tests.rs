@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2024 The Gleam contributors
 
-use std::{assert_matches, collections::HashMap, fs::FileTimes, rc::Rc};
+use std::{
+    assert_matches,
+    collections::{HashMap, HashSet},
+    fs::FileTimes,
+    rc::Rc,
+};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use ecow::EcoString;
@@ -650,7 +655,6 @@ fn provided_local_to_hex() {
             retirement_status: None,
             outer_checksum: vec![],
             security_advisories: vec![],
-            meta: (),
             requirements: [
                 (
                     "req_1".into(),
@@ -711,7 +715,6 @@ fn provided_git_to_hex() {
             version: Version::new(1, 0, 0),
             retirement_status: None,
             outer_checksum: vec![],
-            meta: (),
             security_advisories: vec![],
             requirements: [
                 (
@@ -1992,11 +1995,300 @@ fn signed_package(
             requirements,
             retirement_status: None,
             outer_checksum,
-            meta: (),
             security_advisories: vec![],
         }],
         advisories: vec![],
     })
+}
+
+#[test]
+fn resolve_versions_without_hex_tarballs() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ProjectPaths::new(Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap());
+    let fetcher = FakeFetcher {
+        packages: HashMap::from([
+            (
+                "wibble".into(),
+                signed_package("wibble", "1.0.0", vec![1], &["wobble"]),
+            ),
+            (
+                "wobble".into(),
+                signed_package("wobble", "1.0.0", vec![2], &[]),
+            ),
+        ]),
+    };
+    let manager = DependencyManagerConfig {
+        use_manifest: UseManifest::Yes,
+        check_major_versions: CheckMajorVersions::No,
+    }
+    .into_dependency_manager(fetcher, gleam_core::build::NullTelemetry, Mode::Dev);
+    let config = package_config(
+        HashMap::from([("wibble".into(), Requirement::hex("1.0.0").unwrap())]),
+        HashMap::new(),
+    );
+
+    let resolved = manager.resolve_versions(&paths, &config, vec![]).unwrap();
+
+    assert_eq!(resolved.manifest.packages.len(), 2);
+    let wibble = resolved
+        .manifest
+        .packages
+        .iter()
+        .find(|p| p.name == "wibble")
+        .unwrap();
+    assert_eq!(
+        wibble,
+        &ManifestPackage {
+            name: "wibble".into(),
+            version: Version::new(1, 0, 0),
+            build_tools: vec![],
+            otp_app: None,
+            requirements: vec![EcoString::from("wobble")],
+            source: ManifestPackageSource::Hex {
+                outer_checksum: Base16Checksum(vec![1]),
+            },
+        }
+    );
+    assert!(!paths.manifest().exists());
+}
+
+#[test]
+fn resolve_versions_reuses_unchanged_manifest_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ProjectPaths::new(Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap());
+    let existing_manifest = Manifest {
+        requirements: HashMap::from([
+            ("wibble".into(), Requirement::hex("1.0.0").unwrap()),
+            ("legacy".into(), Requirement::hex("1.0.0").unwrap()),
+            ("no_tools".into(), Requirement::hex("1.0.0").unwrap()),
+        ]),
+        packages: vec![
+            ManifestPackage {
+                name: "wibble".into(),
+                version: Version::new(1, 0, 0),
+                build_tools: vec!["gleam".into()],
+                otp_app: Some("wibble_app".into()),
+                requirements: vec![],
+                source: ManifestPackageSource::Hex {
+                    outer_checksum: Base16Checksum(vec![1]),
+                },
+            },
+            ManifestPackage {
+                name: "legacy".into(),
+                version: Version::new(1, 0, 0),
+                build_tools: vec!["gleam".into()],
+                otp_app: None,
+                requirements: vec![],
+                source: ManifestPackageSource::Hex {
+                    outer_checksum: Base16Checksum(vec![3]),
+                },
+            },
+            ManifestPackage {
+                name: "no_tools".into(),
+                version: Version::new(1, 0, 0),
+                build_tools: vec![],
+                otp_app: Some("no_tools".into()),
+                requirements: vec![],
+                source: ManifestPackageSource::Hex {
+                    outer_checksum: Base16Checksum(vec![4]),
+                },
+            },
+        ],
+    };
+    write_manifest_to_disc(&paths, &existing_manifest).unwrap();
+
+    let fetcher = FakeFetcher {
+        packages: HashMap::from([
+            (
+                "wibble".into(),
+                signed_package("wibble", "1.0.0", vec![1], &[]),
+            ),
+            (
+                "legacy".into(),
+                signed_package("legacy", "1.0.0", vec![3], &[]),
+            ),
+            (
+                "no_tools".into(),
+                signed_package("no_tools", "1.0.0", vec![4], &[]),
+            ),
+            (
+                "wobble".into(),
+                signed_package("wobble", "1.0.0", vec![2], &[]),
+            ),
+        ]),
+    };
+    let manager = DependencyManagerConfig {
+        use_manifest: UseManifest::Yes,
+        check_major_versions: CheckMajorVersions::No,
+    }
+    .into_dependency_manager(fetcher, gleam_core::build::NullTelemetry, Mode::Dev);
+    let config = package_config(
+        HashMap::from([
+            ("wibble".into(), Requirement::hex("1.0.0").unwrap()),
+            ("legacy".into(), Requirement::hex("1.0.0").unwrap()),
+            ("no_tools".into(), Requirement::hex("1.0.0").unwrap()),
+            ("wobble".into(), Requirement::hex("1.0.0").unwrap()),
+        ]),
+        HashMap::new(),
+    );
+
+    let resolved = manager.resolve_versions(&paths, &config, vec![]).unwrap();
+
+    assert_eq!(resolved.manifest.packages.len(), 4);
+    let wibble = resolved
+        .manifest
+        .packages
+        .iter()
+        .find(|p| p.name == "wibble")
+        .unwrap();
+    assert_eq!(wibble, &existing_manifest.packages[0]);
+    let legacy = resolved
+        .manifest
+        .packages
+        .iter()
+        .find(|p| p.name == "legacy")
+        .unwrap();
+    assert_eq!(legacy, &existing_manifest.packages[1]);
+    let no_tools = resolved
+        .manifest
+        .packages
+        .iter()
+        .find(|p| p.name == "no_tools")
+        .unwrap();
+    assert_eq!(no_tools, &existing_manifest.packages[2]);
+    let wobble = resolved
+        .manifest
+        .packages
+        .iter()
+        .find(|p| p.name == "wobble")
+        .unwrap();
+    assert_eq!(
+        wobble,
+        &ManifestPackage {
+            name: "wobble".into(),
+            version: Version::new(1, 0, 0),
+            build_tools: vec![],
+            otp_app: None,
+            requirements: vec![],
+            source: ManifestPackageSource::Hex {
+                outer_checksum: Base16Checksum(vec![2]),
+            },
+        }
+    );
+    assert_eq!(
+        resolved.packages_needing_metadata,
+        HashSet::from(["wobble".into()])
+    );
+}
+
+#[test]
+fn resolve_versions_reuses_unchanged_metadata_during_full_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ProjectPaths::new(Utf8PathBuf::from_path_buf(dir.path().to_path_buf()).unwrap());
+    let existing_manifest = Manifest {
+        requirements: HashMap::from([
+            ("wibble".into(), Requirement::hex("~> 1.0").unwrap()),
+            ("updatable".into(), Requirement::hex("~> 1.0").unwrap()),
+        ]),
+        packages: vec![
+            ManifestPackage {
+                name: "wibble".into(),
+                version: Version::new(1, 0, 0),
+                build_tools: vec!["gleam".into()],
+                otp_app: Some("wibble_app".into()),
+                requirements: vec![],
+                source: ManifestPackageSource::Hex {
+                    outer_checksum: Base16Checksum(vec![1]),
+                },
+            },
+            ManifestPackage {
+                name: "updatable".into(),
+                version: Version::new(1, 0, 0),
+                build_tools: vec!["gleam".into()],
+                otp_app: Some("updatable_app".into()),
+                requirements: vec![],
+                source: ManifestPackageSource::Hex {
+                    outer_checksum: Base16Checksum(vec![2]),
+                },
+            },
+        ],
+    };
+    write_manifest_to_disc(&paths, &existing_manifest).unwrap();
+
+    let updatable = Rc::new(hexpm::Package {
+        name: "updatable".into(),
+        repository: "hexpm".into(),
+        releases: vec![
+            hexpm::Release {
+                version: Version::new(1, 0, 0),
+                requirements: HashMap::new(),
+                retirement_status: None,
+                outer_checksum: vec![2],
+                security_advisories: vec![],
+            },
+            hexpm::Release {
+                version: Version::new(1, 1, 0),
+                requirements: HashMap::new(),
+                retirement_status: None,
+                outer_checksum: vec![3],
+                security_advisories: vec![],
+            },
+        ],
+        advisories: vec![],
+    });
+    let fetcher = FakeFetcher {
+        packages: HashMap::from([
+            (
+                "wibble".into(),
+                signed_package("wibble", "1.0.0", vec![1], &[]),
+            ),
+            ("updatable".into(), updatable),
+        ]),
+    };
+    let manager = DependencyManagerConfig {
+        use_manifest: UseManifest::No,
+        check_major_versions: CheckMajorVersions::No,
+    }
+    .into_dependency_manager(fetcher, gleam_core::build::NullTelemetry, Mode::Dev);
+    let config = package_config(
+        HashMap::from([
+            ("wibble".into(), Requirement::hex("~> 1.0").unwrap()),
+            ("updatable".into(), Requirement::hex("~> 1.0").unwrap()),
+        ]),
+        HashMap::new(),
+    );
+
+    let resolved = manager.resolve_versions(&paths, &config, vec![]).unwrap();
+    let wibble = resolved
+        .manifest
+        .packages
+        .iter()
+        .find(|p| p.name == "wibble")
+        .unwrap();
+    assert_eq!(wibble, &existing_manifest.packages[0]);
+    let updatable = resolved
+        .manifest
+        .packages
+        .iter()
+        .find(|p| p.name == "updatable")
+        .unwrap();
+    assert_eq!(
+        updatable,
+        &ManifestPackage {
+            name: "updatable".into(),
+            version: Version::new(1, 1, 0),
+            build_tools: vec![],
+            otp_app: None,
+            requirements: vec![],
+            source: ManifestPackageSource::Hex {
+                outer_checksum: Base16Checksum(vec![3]),
+            },
+        }
+    );
+    assert_eq!(
+        resolved.packages_needing_metadata,
+        HashSet::from(["updatable".into()])
+    );
 }
 
 #[test]
@@ -2020,9 +2312,15 @@ fn verified_releases_reads_signed_metadata() {
         releases,
         [(
             "wibble".to_string(),
-            VerifiedRelease {
-                outer_checksum: vec![0x01, 0x02, 0x03],
+            ManifestPackage {
+                name: "wibble".into(),
+                version: Version::parse("1.0.0").unwrap(),
+                build_tools: vec![],
+                otp_app: None,
                 requirements: vec!["gleam_stdlib".into()],
+                source: ManifestPackageSource::Hex {
+                    outer_checksum: Base16Checksum(vec![0x01, 0x02, 0x03]),
+                },
             }
         )]
         .into_iter()
@@ -2110,45 +2408,18 @@ fn verified_releases_skips_provided_packages() {
         releases,
         [(
             "wibble".to_string(),
-            VerifiedRelease {
-                outer_checksum: vec![0x0A, 0x0B],
+            ManifestPackage {
+                name: "wibble".into(),
+                version: Version::parse("2.0.0").unwrap(),
+                build_tools: vec![],
+                otp_app: None,
                 requirements: vec![],
+                source: ManifestPackageSource::Hex {
+                    outer_checksum: Base16Checksum(vec![0x0A, 0x0B]),
+                },
             }
         )]
         .into_iter()
         .collect()
-    );
-}
-
-#[test]
-fn hex_manifest_package_uses_verified_checksum_and_requirements() {
-    let verified = VerifiedRelease {
-        outer_checksum: vec![0x01, 0x02, 0x03],
-        requirements: vec!["gleam_stdlib".into()],
-    };
-    let meta = hexpm::ReleaseMeta {
-        app: "wibble_app".into(),
-        build_tools: vec!["gleam".into()],
-    };
-
-    let package = hex_manifest_package(
-        "wibble".into(),
-        Version::parse("1.0.0").unwrap(),
-        verified,
-        meta,
-    );
-
-    assert_eq!(
-        package,
-        ManifestPackage {
-            name: "wibble".into(),
-            version: Version::parse("1.0.0").unwrap(),
-            build_tools: vec!["gleam".into()],
-            otp_app: Some("wibble_app".into()),
-            requirements: vec!["gleam_stdlib".into()],
-            source: ManifestPackageSource::Hex {
-                outer_checksum: Base16Checksum(vec![0x01, 0x02, 0x03]),
-            },
-        }
     );
 }

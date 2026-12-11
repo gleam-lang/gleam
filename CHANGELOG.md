@@ -72,6 +72,9 @@
 
 - The compiler now represents type aliases with `TypeIdentity` in addition to `type_` to show the new declaration module and declaration name, which fixes an earlier error where when renaming, `reference_for_ast_node` would return the original declaration of the unaliased type.
   ([Colm Rafferty](https://github.com/colmjr))
+- The compiler now generates slightly smaller code for tail-recursive functions
+  JavaScript target.
+  ([rebecca](https://tangled.org/becca.monster))
 
 ### Build tool
 
@@ -115,6 +118,48 @@
   package's dependencies, exiting non-zero if any are present.
   ([Andrey Kozhev](https://github.com/ankddev) and
   ([Louis Pilfold](https://github.com/lpil))
+
+- The build tool now reads a Hex dependency's application name and build
+  tools from the package itself instead of the Hex API, avoiding API rate
+  limits when resolving dependencies.
+  ([John Downey](https://github.com/jtdowney))
+
+- When running `gleam publish`, the build tool will compare the published version
+  with the previous version of the library and print a warning if the change in
+  package version (major, minor, or patch) does not reflect the change in the
+  package's API. For example:
+
+  ```txt
+  $ gleam publish
+
+  You are about to publish a release which makes a minor version bump.
+
+  Based on changes to the public API in this version, this should be a major
+  version bump instead, meaning the next version should be v2.0.0. Unless you
+  have a very good reason, you should follow semantic versioning for your
+  package.
+
+  Changes:
+
+  - pub type Error {
+  -   InvalidInput
+  -   FileNotFound
+  - }
+  + pub type Error {
+  +   InvalidInput
+  +   FileNotFound
+  +   ApiError
+  + }
+
+  - pub fn get_value(String) -> Result(String, Nil)
+  + pub fn get_value(String, Int) ->  Result(String, Nil)
+
+  The target support for initialise has changed:
+  - Erlang, JavaScript
+  + JavaScript
+  ```
+
+  ([Surya Rose](https://github.com/GearsDatapacks))
 
 ### Language server
 
