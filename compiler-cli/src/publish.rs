@@ -35,9 +35,9 @@ const CORE_TEAM_PUBLISH_PASSWORD: &str = "Trans rights are human rights";
 pub fn command(paths: &ProjectPaths, replace: bool, i_am_sure: bool) -> Result<()> {
     let mut config = crate::config::root_config(paths)?;
 
-    let should_publish = check_for_gleam_prefix(&config)?
-        && check_for_version_zero(&config)?
-        && check_repo_url(&config, i_am_sure)?;
+    check_for_version_zero(&config)?;
+
+    let should_publish = check_for_gleam_prefix(&config)? && check_repo_url(&config, i_am_sure)?;
 
     check_for_invalid_readme(&config, paths)?;
 
@@ -361,27 +361,15 @@ valid, {} returned status {}",
     Ok(should_publish)
 }
 
-/// Ask for confirmation if the package name if a v0.x.x version
-fn check_for_version_zero(config: &PackageConfig) -> Result<bool, Error> {
-    if config.version.major != 0 {
-        return Ok(true);
+/// Reject packages with major version zero before publishing to Hex.
+fn check_for_version_zero(config: &PackageConfig) -> Result<(), Error> {
+    if config.version.major == 0 {
+        return Err(Error::CannotPublishVersionZero {
+            version: config.version.to_string(),
+        });
     }
 
-    println!(
-        "You are about to publish a release that is below version 1.0.0.
-
-Semantic versioning doesn't apply to version 0.x.x releases, so your
-users will not be protected from breaking changes. This can result
-in a poor user experience where packages can break unexpectedly with
-updates that would normally be safe.
-
-If your package is not ready to be used in production it should not
-be published.
-\n"
-    );
-    let should_publish = cli::confirm_with_text("I am not using semantic versioning")?;
-    println!();
-    Ok(should_publish)
+    Ok(())
 }
 
 /// Checks that the changes in this version match up with the bump in version
@@ -393,13 +381,6 @@ fn check_version_changes(
     hex_config: &hexpm::Config,
     http: &HttpClient,
 ) -> Result<bool, Error> {
-    // v0 means there are no semver rules so breaking changes are allowed with
-    // any release; we discourage publishing v0 packages but that code is handled
-    // elsewhere so we don't need to worry about it here.
-    if config.version.major == 0 {
-        return Ok(true);
-    }
-
     // Pre-release versions allow arbitrary breaking changes, so there's nothing
     // to check here.
     if config.version.is_pre() {

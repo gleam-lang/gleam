@@ -3,6 +3,7 @@
 
 use camino::Utf8PathBuf;
 use gleam_cli::{Command, CompilePackage, Docs, ExportTarget, fs};
+use gleam_core::{Error, error::InvalidReadmeReason};
 use std::{collections::HashMap, process};
 
 fn package(package: &str) -> Utf8PathBuf {
@@ -11,6 +12,46 @@ fn package(package: &str) -> Utf8PathBuf {
         .join("packages")
         .join(package);
     Utf8PathBuf::from_path_buf(path).unwrap()
+}
+
+fn publish_without_readme(version: &str, yes: bool, replace: bool) -> Error {
+    let directory = tempfile::tempdir().unwrap();
+    let path = Utf8PathBuf::from_path_buf(directory.path().to_owned()).unwrap();
+    std::fs::write(
+        path.join("gleam.toml"),
+        format!("name = 'example'\nversion = '{version}'\n"),
+    )
+    .unwrap();
+
+    Command::Publish { yes, replace }.run(path).unwrap_err()
+}
+
+#[test]
+fn publish_version_zero() {
+    for (version, yes, replace) in [("0.9.0", false, false), ("0.9.0-rc1", true, true)] {
+        let error = publish_without_readme(version, yes, replace);
+        assert_eq!(
+            error,
+            Error::CannotPublishVersionZero {
+                version: version.to_string()
+            }
+        );
+        let message = error.pretty_string().replace('\n', " ");
+        assert!(message.contains("Git dependency"), "{message}");
+    }
+}
+
+#[test]
+fn publish_version_one_and_above() {
+    // Reaching README validation means the version check passed.
+    for version in ["1.0.0-rc1", "1.0.0", "2.0.0"] {
+        assert_eq!(
+            publish_without_readme(version, false, false),
+            Error::CannotPublishWithInvalidReadme {
+                reason: InvalidReadmeReason::Missing
+            }
+        );
+    }
 }
 
 fn escript_compile(package: &str) -> Result<Utf8PathBuf, gleam_core::Error> {

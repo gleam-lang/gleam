@@ -420,6 +420,10 @@ pub enum Error {
         path: Utf8PathBuf,
     },
 
+    CannotPublishVersionZero {
+        version: String,
+    },
+
     HexPublishReplaceRequired {
         version: String,
     },
@@ -2750,6 +2754,22 @@ causing confusing errors and crashes."
                 }]
             }
 
+            Error::CannotPublishVersionZero { version } => vec![Diagnostic {
+                title: "Cannot publish a v0 package".into(),
+                text: wrap_format!(
+                    "Gleam cannot publish version {version} to Hex.
+Under semantic versioning, any v0 release can introduce breaking changes, so \
+the dependency solver cannot use the version number to identify compatible updates."
+                ),
+                level: Level::Error,
+                location: None,
+                hint: Some(
+                    "To publish to Hex, set the version in gleam.toml to 1.0.0 or later. \
+                     To use the v0 release, add it as a Git dependency instead."
+                        .into(),
+                ),
+            }],
+
             Error::HexPublishReplaceRequired { version } => vec![Diagnostic {
                 title: "Version already published".into(),
                 text: wrap_format!(
@@ -3076,6 +3096,7 @@ public API so cannot be published"
             Error::GleamModuleWouldOverwriteStandardErlangModule { name, path } => {
                 eco_format!("The Gleam module {path} would overwrite the Erlang module {name}")
             }
+            Error::CannotPublishVersionZero { .. } => "Cannot publish a v0 package".into(),
             Error::HexPublishReplaceRequired { .. } => "Version already published".into(),
             Error::HexPublishAccessDenied { name, version } => {
                 eco_format!("Insufficient permissions to publish {name} {version}")
