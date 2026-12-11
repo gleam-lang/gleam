@@ -25,7 +25,7 @@ use crate::{
     reference::{EntityKind, LabelOwner, ReferenceKind},
     type_::{
         self, AccessorsMap, Deprecation, FieldMap, ModuleInterface, Opaque, PatternConstructor,
-        RecordAccessor, References, Type, TypeAliasConstructor, TypeConstructor,
+        RecordAccessor, References, Type, TypeAliasConstructor, TypeConstructor, TypeIdentity,
         TypeValueConstructor, TypeValueConstructorField, TypeVariantConstructors, ValueConstructor,
         ValueConstructorVariant, Warning,
         environment::*,
@@ -1405,6 +1405,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
                 TypeConstructor {
                     origin: *location,
                     module: self.module_name.clone(),
+                    name: name.clone(),
                     deprecation: deprecation.clone(),
                     parameters,
                     publicity,
@@ -1482,6 +1483,10 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
         let mut hydrator = Hydrator::new();
         let parameters = self.make_type_vars(arguments, &mut hydrator, environment);
         let arity = parameters.len();
+        let identity = TypeIdentity {
+            module: self.module_name.clone(),
+            name: name.clone(),
+        };
         let tryblock = || {
             hydrator.disallow_new_type_variables();
             let hydrator_result =
@@ -1502,6 +1507,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
                 TypeConstructor {
                     origin: *location,
                     module: self.module_name.clone(),
+                    name: name.clone(),
                     parameters: parameters.clone(),
                     type_: type_.clone(),
                     deprecation: deprecation.clone(),
@@ -1512,7 +1518,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
 
             let alias = TypeAliasConstructor {
                 origin: *location,
-                module: self.module_name.clone(),
+                identity,
                 type_,
                 publicity: *publicity,
                 deprecation: deprecation.clone(),
