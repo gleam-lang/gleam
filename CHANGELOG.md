@@ -549,6 +549,11 @@
   access, or to a side of a binary operator.
   ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
 
+- The TypeScript prelude generated with `gleam export typescript-prelude` now
+  includes narrowing functions for generic prelude data types like `List` and
+  `Result`.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
 - Fixed a typo in a compiler error message for missing type arguments.
   ([Tomas Vemola](https://github.com/vemolista))
 
