@@ -1,0 +1,31 @@
+---
+source: language-server/src/tests/action.rs
+expression: "fn wibble(_arg) -> Int {\n  1\n}\n\nfn wobble(res: Result(Int, Nil)) -> Int {\n  todo\n}\n\nfn go() {\n    wobble(wibble(2))\n}"
+---
+----- BEFORE ACTION
+fn wibble(_arg) -> Int {
+  1
+}
+
+fn wobble(res: Result(Int, Nil)) -> Int {
+  todo
+}
+
+fn go() {
+    wobble(wibble(2))
+                  ↑  
+}
+
+
+----- AFTER ACTION
+fn wibble(_arg) -> Int {
+  1
+}
+
+fn wobble(res: Result(Int, Nil)) -> Int {
+  todo
+}
+
+fn go() {
+    wobble(Ok(wibble(2)))
+}

@@ -5908,6 +5908,14 @@ fn hint_alternative_operator(op: &BinOp, given: &Type) -> Option<String> {
 }
 
 fn hint_wrap_value_in_result(expected: &Arc<Type>, given: &Arc<Type>) -> Option<String> {
+    can_be_wrapped_in_result_variant(expected, given)
+        .map(|constructor| format!("Did you mean to wrap this in an `{constructor}`?"))
+}
+
+pub fn can_be_wrapped_in_result_variant(
+    expected: &Arc<Type>,
+    given: &Arc<Type>,
+) -> Option<&'static str> {
     let expected = collapse_links(expected.clone());
     let (expected_ok_type, expected_error_type) = expected.result_types()?;
 
@@ -5915,9 +5923,9 @@ fn hint_wrap_value_in_result(expected: &Arc<Type>, given: &Arc<Type>) -> Option<
     // leading to confusing hints. Any `given` type could match one of the `expected`
     // type variables, leading to false positives for the wrap hint.
     if !expected_ok_type.is_unbound() && given.same_as(expected_ok_type.as_ref()) {
-        Some("Did you mean to wrap this in an `Ok`?".into())
+        Some("Ok")
     } else if !expected_error_type.is_unbound() && given.same_as(expected_error_type.as_ref()) {
-        Some("Did you mean to wrap this in an `Error`?".into())
+        Some("Error")
     } else {
         None
     }
