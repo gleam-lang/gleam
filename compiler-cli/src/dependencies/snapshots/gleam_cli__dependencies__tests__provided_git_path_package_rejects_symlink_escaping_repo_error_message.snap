@@ -4,4 +4,5 @@ expression: result.unwrap_err().pretty_string()
 ---
 error: Git dependency path not found
 
-The path `../escape` does not exist in the git repository `https://github.com/gleam-lang/wibble.git` for package `escape`.
+The path `../escape` does not exist in the git repository
+`https://github.com/gleam-lang/wibble.git` for package `escape`.
