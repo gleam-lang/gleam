@@ -1,0 +1,15 @@
+---
+source: language-server/src/tests/action.rs
+expression: "const wibble: fn(Int) -> String = todo"
+---
+----- BEFORE ACTION
+const wibble: fn(Int) -> String = todo
+                                  ↑   
+
+
+----- AFTER ACTION
+const wibble: fn(Int) -> String = function
+
+fn function(int: Int) -> String {
+  todo
+}
