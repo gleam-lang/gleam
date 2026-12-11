@@ -836,7 +836,7 @@ impl ValueConstructorVariant {
                 external_javascript: external_javascript.clone(),
                 location: *location,
                 field_map: field_map.clone(),
-                purity: *purity,
+                purity: purity.resolved().clone(),
             },
         }
     }
@@ -1009,7 +1009,7 @@ impl ModuleValueConstructor {
             // Constructing records is always pure
             ModuleValueConstructor::Record { .. } => Purity::Pure,
 
-            ModuleValueConstructor::Fn { purity, .. } => *purity,
+            ModuleValueConstructor::Fn { purity, .. } => purity.clone(),
         }
     }
 }
@@ -1634,7 +1634,7 @@ impl ValueConstructor {
             // Constructing records is always pure
             ValueConstructorVariant::Record { .. } => Purity::Pure,
 
-            ValueConstructorVariant::ModuleFn { purity, .. } => *purity,
+            ValueConstructorVariant::ModuleFn { purity, .. } => purity.clone(),
         }
     }
 }
