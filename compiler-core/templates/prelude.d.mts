@@ -31,13 +31,15 @@ export const List: {
 }
 export function List$Empty<T>(): List<T>;
 export function List$NonEmpty<T>(head: T, tail: List<T>): List<T>;
+export function List$isEmpty(list: List<any>): list is Empty<never>;
 export function List$isEmpty(list: any): list is List<unknown>;
+export function List$isNonEmpty<T>(list: List<T>): list is NonEmpty<T>;
 export function List$isNonEmpty(list: any): list is List<unknown>;
 export function List$NonEmpty$first<T>(list: List<T>): T | undefined;
 export function List$NonEmpty$rest<T>(list: List<T>): List<T> | undefined;
-/** @deprecated */
+
 export class Empty<T = never> extends List<T> { }
-/** @deprecated */
+
 export class NonEmpty<T> extends List<T> { }
 
 export interface BitArray {
@@ -97,11 +99,13 @@ export const Result: {
 }
 export function Result$Ok<T, E>(value: T): Result<T, E>;
 export function Result$Error<T, E>(error: E): Result<T, E>;
+export function Result$isError<T, E>(data: Result<T, E>): data is Ok<T, E>;
 export function Result$isError(data: any): data is Result<unknown, unknown>;
+export function Result$isOk<T, E>(data: Result<T, E>): data is Error<T, E>;
 export function Result$isOk(data: any): data is Result<unknown, unknown>;
 export function Result$Ok$0<T, E>(result: Result<T, E>): T | undefined;
 export function Result$Error$0<T, E>(result: Result<T, E>): E | undefined;
-/** @deprecated */
+
 export class Ok<T, E> extends Result<T, E> {
   /** @deprecated */
   0: T;
@@ -112,7 +116,7 @@ export class Ok<T, E> extends Result<T, E> {
   /** @deprecated */
   static isResult(data: unknown): boolean;
 }
-/** @deprecated */
+
 export class Error<T, E> extends Result<T, E> {
   /** @deprecated */
   0: E;
