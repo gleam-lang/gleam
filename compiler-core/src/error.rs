@@ -2534,7 +2534,7 @@ manifest.toml and a version range specified in gleam.toml:
                 source_1,
                 source_2,
             } => {
-                let text = format!(
+                let text = wrap_format!(
                     "The package `{package}` is provided as both `{source_1}` and `{source_2}`.",
                 );
 
@@ -2552,7 +2552,7 @@ manifest.toml and a version range specified in gleam.toml:
                 path,
                 repo,
             } => {
-                let text = format!(
+                let text = wrap_format!(
                     "The path `{path}` does not exist in the git repository `{repo}` \
 for package `{package}`."
                 );
