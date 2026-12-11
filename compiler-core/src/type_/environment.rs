@@ -671,6 +671,93 @@ impl Environment<'_> {
             .collect_vec()
     }
 
+    pub fn record_accessors(
+        &self,
+        record_type: &Arc<Type>,
+    ) -> Option<(&AccessorsMap, &HashMap<EcoString, RecordAccessor>)> {
+        match collapse_links(record_type.clone()).as_ref() {
+            // A type in the current module which may have fields
+            Type::Named {
+                module,
+                name,
+                inferred_variant,
+                ..
+            } if module == &self.current_module => self.accessors.get(name).map(|accessors_map| {
+                (
+                    accessors_map,
+                    accessors_map.accessors_for_variant(*inferred_variant),
+                )
+            }),
+
+            // A type in another module which may have fields
+            Type::Named {
+                module,
+                name,
+                inferred_variant,
+                ..
+            } => self
+                .importable_modules
+                .get(module)
+                .and_then(|module| module.accessors.get(name))
+                .filter(|a| a.publicity.is_importable() || module == &self.current_module)
+                .map(|accessors_map| {
+                    (
+                        accessors_map,
+                        accessors_map.accessors_for_variant(*inferred_variant),
+                    )
+                }),
+
+            // Non-named types do not have fields
+            Type::Fn { .. } | Type::Var { .. } | Type::Tuple { .. } => None,
+        }
+    }
+
+    pub fn unknown_field_error(
+        &self,
+        fields: Vec<EcoString>,
+        record_type: Arc<Type>,
+        location: SrcSpan,
+        label: EcoString,
+        usage: FieldAccessUsage,
+    ) -> Error {
+        let error = |unknown_field| Error::UnknownRecordField {
+            usage,
+            type_: record_type.clone(),
+            location,
+            label: label.clone(),
+            fields,
+            unknown_field,
+        };
+
+        let Type::Named {
+            module,
+            name,
+            inferred_variant,
+            ..
+        } = record_type.deref()
+        else {
+            return error(UnknownField::NoFields);
+        };
+
+        let all_fields = self.get_type_variants_fields(module, name);
+
+        if all_fields.is_empty() {
+            return error(UnknownField::NoFields);
+        }
+
+        if !all_fields.iter().contains(&&label) {
+            return error(UnknownField::TrulyUnknown);
+        }
+
+        // If we know the variant, the field must exist on a different
+        // variant from the one we have inferred.
+        if inferred_variant.is_some() {
+            error(UnknownField::AppearsInAnImpossibleVariant)
+        } else {
+            error(UnknownField::AppearsInAVariant)
+        }
+    }
+
     pub fn get_type_variants_fields(
         &self,
         module: &EcoString,

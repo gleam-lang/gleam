@@ -1,0 +1,30 @@
+---
+source: compiler-core/src/type_/tests/errors.rs
+expression: "\npub type Header {\n  Header(name: String)\n}\n\npub fn main(header: Header, data) {\n  let assert <<x:size(header.name)>> = data\n  x\n}\n"
+---
+----- SOURCE CODE
+
+pub type Header {
+  Header(name: String)
+}
+
+pub fn main(header: Header, data) {
+  let assert <<x:size(header.name)>> = data
+  x
+}
+
+
+----- ERROR
+error: Type mismatch
+  ┌─ /src/one/two.gleam:7:23
+  │
+7 │   let assert <<x:size(header.name)>> = data
+  │                       ^^^^^^^^^^^
+
+Expected type:
+
+    Int
+
+Found type:
+
+    String

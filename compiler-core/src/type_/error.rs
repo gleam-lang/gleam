@@ -1345,6 +1345,7 @@ pub enum FeatureKind {
     ConstantRecordUpdate,
     ExpressionInSegmentSize,
     ConstantListWithTail,
+    FieldAccessInPatternSegmentSize,
 }
 
 impl FeatureKind {
@@ -1385,6 +1386,8 @@ impl FeatureKind {
             }
 
             FeatureKind::ConstantListWithTail => Version::new(1, 16, 0),
+
+            FeatureKind::FieldAccessInPatternSegmentSize => Version::new(1, 20, 0),
         }
     }
 }

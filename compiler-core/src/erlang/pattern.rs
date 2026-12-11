@@ -361,6 +361,31 @@ impl<'a, 'generator, 'module> PatternGenerator<'a, 'generator, 'module> {
                 }
             },
 
+            // Records are tuples with the tag first, so a record's first field
+            // is the tuple's second element.
+            BitArraySize::FieldAccess {
+                location,
+                index,
+                container,
+                ..
+            } => {
+                let index = index.expect("record field access with no index");
+                let call =
+                    builder.start_remote_call(*location, ErlangModuleName::erlang(), "element");
+                builder.int_expression(*location, (index + 2).into());
+                self.bit_array_size(builder, container);
+                builder.end_call(call);
+            }
+
+            BitArraySize::ModuleSelect { constructor, .. } => match &constructor.variant {
+                ValueConstructorVariant::ModuleConstant { literal, .. } => {
+                    self.generator.inlined_constant(builder, literal);
+                }
+                ValueConstructorVariant::LocalVariable { .. }
+                | ValueConstructorVariant::ModuleFn { .. }
+                | ValueConstructorVariant::Record { .. } => panic!("invalid segment"),
+            },
+
             BitArraySize::BinaryOperator {
                 operator,
                 left,

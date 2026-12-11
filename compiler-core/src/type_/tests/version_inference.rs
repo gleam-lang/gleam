@@ -415,6 +415,44 @@ pub fn main(x) {
     assert_eq!(version, Version::new(1, 12, 0));
 }
 
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn field_access_in_pattern_segment_size_requires_v1_20() {
+    let version = infer_version(
+        "
+pub type Header {
+  Header(length: Int)
+}
+
+pub fn main(header: Header, x) {
+  case x {
+    <<_:size(header.length)>> -> 1
+    _ -> 2
+  }
+}",
+    );
+    assert_eq!(version, Version::new(1, 20, 0));
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn field_access_in_pattern_segment_size_expression_requires_v1_20() {
+    let version = infer_version(
+        "
+pub type Header {
+  Header(length: Int)
+}
+
+pub fn main(header: Header, x) {
+  case x {
+    <<_:size(header.length * 8)>> -> 1
+    _ -> 2
+  }
+}",
+    );
+    assert_eq!(version, Version::new(1, 20, 0));
+}
+
 #[test]
 fn constant_list_prepending_requires_v1_16() {
     let version = infer_version(

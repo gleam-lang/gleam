@@ -1,0 +1,44 @@
+---
+source: compiler-core/src/javascript/tests/bit_arrays.rs
+expression: "\nimport wibble\n\npub fn run(data) {\n  let assert <<x:size(wibble.config.size), rest:bits>> = data\n  #(x, rest)\n}\n"
+---
+----- SOURCE CODE
+-- wibble.gleam
+pub type Config { Config(size: Int) }
+pub const config = Config(size: 2)
+
+-- main.gleam
+
+import wibble
+
+pub fn run(data) {
+  let assert <<x:size(wibble.config.size), rest:bits>> = data
+  #(x, rest)
+}
+
+
+----- COMPILED JAVASCRIPT
+import { makeError, bitArraySlice, bitArraySliceToInt } from "../gleam.mjs";
+import * as $wibble from "../wibble.mjs";
+
+const FILEPATH = "src/module.gleam";
+
+export function run(data) {
+  let x;
+  let rest;
+  if ($wibble.config.size >= 0 && data.bitSize >= $wibble.config.size) {
+    x = bitArraySliceToInt(data, 0, $wibble.config.size, true, false);
+    rest = bitArraySlice(data, $wibble.config.size);
+  } else {
+    throw makeError(
+      "let_assert",
+      FILEPATH,
+      "my/mod",
+      5,
+      "run",
+      "Pattern match failed, no pattern matched the value.",
+      { value: data, start: 37, end: 96, pattern_start: 48, pattern_end: 89 }
+    )
+  }
+  return [x, rest];
+}

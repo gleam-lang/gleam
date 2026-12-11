@@ -1303,6 +1303,10 @@ See: https://tour.gleam.run/functions/pipelines/",
                             "The record update syntax for constants was"
                         }
                         FeatureKind::ConstantListWithTail => "Prepending to a constant list was",
+                        FeatureKind::FieldAccessInPatternSegmentSize => {
+                            "Accessing record fields and module constants in pattern segment \
+                            sizes was"
+                        }
                     };
 
                     Diagnostic {
