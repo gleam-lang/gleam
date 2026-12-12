@@ -100,6 +100,10 @@ impl ProjectPaths {
         self.build_directory().join("erlang-shipment")
     }
 
+    pub fn otp_release_directory(&self) -> Utf8PathBuf {
+        self.build_directory().join("otp-release")
+    }
+
     pub fn build_documentation_directory(&self, package: &str) -> Utf8PathBuf {
         self.build_directory_for_mode(Mode::Dev)
             .join("docs")

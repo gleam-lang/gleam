@@ -247,6 +247,13 @@ jobs:
         env:
           GLEAM_COMMAND: gleam
 
+      - name: test/otp_release
+        run: ./test.sh
+        working-directory: ./test/otp_release
+        if: ${{ runner.os != 'Windows' && matrix.run-integration-tests }}
+        env:
+          GLEAM_COMMAND: gleam
+
       - name: test/project_javascript
         run: |
           gleam run

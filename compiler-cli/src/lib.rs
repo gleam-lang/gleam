@@ -654,6 +654,10 @@ impl Command {
                 let paths = find_project_paths(directory)?;
                 export::erlang_shipment(&paths).map(|()| 0)
             }
+            Self::Export(ExportTarget::OtpRelease) => {
+                let paths = find_project_paths(directory)?;
+                export::otp_release(&paths).map(|()| 0)
+            }
             Self::Export(ExportTarget::Escript) => {
                 let paths = find_project_paths(directory)?;
                 export::escript(&paths).map(|()| 0)
@@ -703,6 +707,9 @@ pub enum ExportTarget {
     Escript,
     /// Precompiled Erlang, suitable for deployment
     ErlangShipment,
+    /// A real OTP release (.rel + boot script), suitable for deployment
+    #[command(name = "otp-release")]
+    OtpRelease,
     /// The package bundled into a tarball, suitable for publishing to Hex
     HexTarball,
     /// The JavaScript prelude module

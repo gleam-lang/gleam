@@ -241,6 +241,14 @@ pub enum Error {
         reason: ShellCommandFailureReason,
     },
 
+    OtpReleaseRequiresApplicationStartModule {
+        package: EcoString,
+    },
+
+    OtpReleaseMalformedAppFile {
+        path: Utf8PathBuf,
+    },
+
     InvalidProjectName {
         name: String,
         reason: InvalidProjectNameReason,
@@ -1330,6 +1338,48 @@ Remove or modify the main function that contains only:
                     hint: None,
                     level: Level::Error,
                     location: None,
+                }]
+            }
+
+            Error::OtpReleaseRequiresApplicationStartModule { package } => {
+                let text = wrap_format!(
+                    "The package `{package}` has no `application_start_module` configured
+
+An OTP release boots by starting an OTP application, not by calling a
+`main` function directly, so `gleam export otp-release` needs to know
+which module implements the application's `start/2` callback.
+
+Add this to your gleam.toml:
+    [erlang]
+    application_start_module = \"{package}/application\""
+                );
+
+                vec![Diagnostic {
+                    title: "Missing application start module".into(),
+                    text,
+                    level: Level::Error,
+                    location: None,
+                    hint: None,
+                }]
+            }
+
+            Error::OtpReleaseMalformedAppFile { path } => {
+                let text = wrap_format!(
+                    "The file `{path}` is not in the format `gleam export otp-release`
+expects an Erlang `.app` file to be in.
+
+This can happen when one of this project's dependencies builds its
+Erlang application resource file with a tool other than Gleam's own
+compiler, such as rebar3, in a format this command does not yet
+understand."
+                );
+
+                vec![Diagnostic {
+                    title: "Malformed .app file".into(),
+                    text,
+                    level: Level::Error,
+                    location: None,
+                    hint: None,
                 }]
             }
 
@@ -2932,6 +2982,12 @@ not be found in the Hex package repository."
             Error::ShellCommand { program, .. } => eco_format!("shell program `{program}` failed"),
             Error::InvalidProjectName { name, .. } => {
                 eco_format!("{name} is not a valid project name")
+            }
+            Error::OtpReleaseRequiresApplicationStartModule { package } => {
+                eco_format!("{package} has no application_start_module configured")
+            }
+            Error::OtpReleaseMalformedAppFile { path } => {
+                eco_format!("{path} is not a valid .app file")
             }
             Error::InvalidModuleName { module } => {
                 eco_format!("{module} is not a valid module name")

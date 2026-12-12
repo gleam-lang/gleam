@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 The Gleam contributors
+
+name = "otp_release_test"
+version = "0.1.0"
+
+[erlang]
+application_start_module = "otp_release_test_app"
+# `ssl` is not a dependency of this package or of gleam_stdlib, so its
+# presence (along with its own dependencies: crypto, public_key, asn1)
+# in the generated .rel file only happens if `extra_applications` is
+# resolved correctly.
+extra_applications = ["ssl"]
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
