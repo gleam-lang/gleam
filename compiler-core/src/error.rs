@@ -3758,7 +3758,13 @@ But function expects:
                 }
                 // In all other cases we just highlight the offending expression, optionally
                 // adding the wrapping hint if it makes sense.
-                Some(_) | None => (location, hint_wrap_value_in_result(expected, given), vec![]),
+                Some(_) | None => {
+                    let message =
+                        can_be_wrapped_in_result_variant(expected, given).map(|constructor| {
+                            format!("Did you mean to wrap this in an `{constructor}`?")
+                        });
+                    (location, message, vec![])
+                }
             };
 
             Diagnostic {
@@ -5891,11 +5897,6 @@ fn hint_alternative_operator(op: &BinOp, given: &Type) -> Option<String> {
         | BinOp::RemainderInt
         | BinOp::Concatenate => None,
     }
-}
-
-fn hint_wrap_value_in_result(expected: &Arc<Type>, given: &Arc<Type>) -> Option<String> {
-    can_be_wrapped_in_result_variant(expected, given)
-        .map(|constructor| format!("Did you mean to wrap this in an `{constructor}`?"))
 }
 
 pub fn can_be_wrapped_in_result_variant(
