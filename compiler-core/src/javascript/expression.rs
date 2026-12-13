@@ -439,6 +439,11 @@ pub(crate) struct Generator<'module, 'ast, 'doc> {
     /// in the same block!
     pub let_assert_always_panics: bool,
 
+    /// Names of constants hoisted out of this function to lazily-initialised
+    /// module-level `let` bindings, in the order they were hoisted. Emitted
+    /// as declarations at the top of the module
+    pub(crate) hoisted_constants: Vec<EcoString>,
+
     pub source_map_builder: Option<Rc<RefCell<DebugIgnore<sourcemap::SourceMapBuilder>>>>,
 }
 
@@ -481,6 +486,7 @@ impl<'module, 'a, 'doc> Generator<'module, 'a, 'doc> {
             scope_position: Position::Tail,
             statement_level: Vec::new(),
             let_assert_always_panics: false,
+            hoisted_constants: Vec::new(),
             source_map_builder,
         }
     }
@@ -1356,6 +1362,24 @@ impl<'module, 'a, 'doc> Generator<'module, 'a, 'doc> {
         }
     }
 
+    fn hoisted_constant_name(&self, local_name: &EcoString) -> EcoString {
+        eco_format!("{}$let${local_name}", self.function_name)
+    }
+
+    fn is_hoistable_constant(expression: &TypedExpr) -> bool {
+        let is_trivial = matches!(
+            expression,
+            TypedExpr::Int { .. }
+                | TypedExpr::Float { .. }
+                | TypedExpr::String { .. }
+                | TypedExpr::Var { .. }
+        ) || matches!(
+            expression,
+            TypedExpr::List { elements, .. } if elements.is_empty()
+        );
+        !is_trivial && expression.is_literal()
+    }
+
     fn simple_variable_assignment(
         &mut self,
         arena: &'doc DocumentArena<'a, 'doc>,
@@ -1368,6 +1392,13 @@ impl<'module, 'a, 'doc> Generator<'module, 'a, 'doc> {
             this.wrap_expression(arena, value)
         });
         let js_name = self.next_local_var(name);
+        let subject = if Self::is_hoistable_constant(value) {
+            let hoisted_name = self.hoisted_constant_name(&js_name);
+            self.hoisted_constants.push(hoisted_name.clone());
+            docvec![arena, hoisted_name, " ??= ", subject]
+        } else {
+            subject
+        };
         let assignment = docvec![
             arena,
             self.source_map_tracker(arena, location.start),
