@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 The Gleam contributors
 
+use std::{collections::HashMap, ffi::OsString, process};
+
 use camino::Utf8PathBuf;
 use gleam_cli::{Command, CompilePackage, Docs, ExportTarget, fs};
-use std::{collections::HashMap, process};
 
 fn package(package: &str) -> Utf8PathBuf {
     let path = std::env::current_dir()
@@ -212,6 +213,62 @@ fn compile_package_beam() {
     assert!(app.contains("regular_dependency"));
     assert!(app.contains("dev_dependency"));
     insta::assert_snapshot!(app);
+}
+
+/// Check that symlinks to `priv` created by the compiler are relative.
+#[test]
+fn compile_package_creates_relative_priv_symlink() {
+    let temporary_directory = tempfile::TempDir::new().unwrap();
+    let temporary_directory =
+        Utf8PathBuf::from(temporary_directory.path().as_os_str().to_str().unwrap());
+
+    // Since relative symlinks don't work across drives on windows,
+    // copy the package directory to the temporary directory so it's
+    // on the same drive as the output directory.
+    let package_directory = temporary_directory.join("compile_package");
+    std::fs::create_dir_all(&package_directory).unwrap();
+    fs::copy_dir(&package("compile_package"), &package_directory).unwrap();
+
+    let output_directory = temporary_directory.join("output");
+    std::fs::create_dir_all(&output_directory).unwrap();
+
+    let javascript_prelude = output_directory.join("javascript_prelude");
+
+    Command::Export(ExportTarget::JavaScriptPrelude {
+        output: Some(javascript_prelude.clone()),
+    })
+    .run(package("compile_package"))
+    .unwrap();
+
+    Command::CompilePackage(CompilePackage {
+        target: gleam_core::build::Target::JavaScript,
+        package_directory: package_directory.clone(),
+        output_directory: output_directory.clone(),
+        libraries_directory: package_directory.clone(),
+        javascript_prelude: Some(javascript_prelude),
+        skip_beam_compilation: false,
+        no_dev: false,
+        otp_app_names: HashMap::new(),
+    })
+    .run(package_directory)
+    .unwrap();
+
+    // Make sure a symlink was created
+    let priv_path = output_directory.join("priv");
+    assert!(priv_path.is_symlink());
+
+    // Read the symlink target
+    let symlink_path = std::fs::read_link(&priv_path).unwrap();
+
+    // Check that the symlink is relative and points to an existing directory
+    // named "priv"
+    assert!(symlink_path.is_relative());
+    assert_eq!(
+        symlink_path.file_name(),
+        Some(OsString::from("priv").as_os_str())
+    );
+    let symlink_target_metadata = std::fs::metadata(&priv_path).unwrap();
+    assert!(symlink_target_metadata.is_dir());
 }
 
 #[test]
