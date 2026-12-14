@@ -1291,9 +1291,8 @@ All published packages should have one.
                 reason: InvalidReadmeReason::Empty,
             } => {
                 let text = "You appear to be attempting to publish a package with an empty README.
-All published packages should have a non empty README.
-"
-                .into();
+All published packages should have a non empty README."
+                    .into();
 
                 vec![Diagnostic {
                     title: "Cannot publish with empty README".into(),
