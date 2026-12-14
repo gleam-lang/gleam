@@ -3,6 +3,7 @@
 
 use camino::Utf8PathBuf;
 use gleam_cli::{Command, CompilePackage, Docs, ExportTarget, fs};
+use gleam_core::build::Target;
 use std::{collections::HashMap, process};
 
 fn package(package: &str) -> Utf8PathBuf {
@@ -275,4 +276,42 @@ fn docs_build_with_invalid_symlink() {
 it could not be read."
     ));
     assert!(error.contains("All documentation pages files must be inside the package itself."));
+}
+
+#[test]
+fn unicode_path() {
+    let package = package("hello_joe");
+
+    // Move to a location that has non-ascii characters in the path
+
+    let temporary_directory = tempfile::TempDir::new().unwrap();
+    let output_directory =
+        Utf8PathBuf::from(temporary_directory.path().as_os_str().to_str().unwrap());
+    let working_directory = output_directory.join("🤙🫆🫎🎀🎠");
+
+    fs_extra::dir::copy(
+        package,
+        &working_directory,
+        &fs_extra::dir::CopyOptions::new().copy_inside(true),
+    )
+    .unwrap();
+
+    // Reset any existing state
+
+    let build = working_directory.join("build");
+    if build.exists() {
+        std::fs::remove_dir_all(&build).unwrap();
+    }
+
+    // Build
+
+    Command::Build {
+        warnings_as_errors: false,
+        target: Some(Target::JavaScript),
+        no_print_progress: true,
+    }
+    .run(working_directory.clone())
+    .unwrap();
+
+    assert!(build.exists(), "project should have been compiled");
 }
