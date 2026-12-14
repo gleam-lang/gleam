@@ -254,3 +254,8 @@ fn linked_process_exit() {
 fn stack_trace() {
     assert_output!(Target::Erlang, "panic_stack_trace");
 }
+
+#[test]
+fn assert() {
+    assert_output!(Target::Erlang, "assert");
+}

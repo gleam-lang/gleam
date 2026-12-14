@@ -1,0 +1,25 @@
+---
+source: test-output/src/tests/output.rs
+expression: output
+---
+--- main.gleam ----------------------
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 The Gleam contributors
+
+pub fn main() {
+  assert identity(1) == 1 as "passing assertion"
+  assert identity(2) == 1 as "failing assertion"
+}
+
+fn identity(x: something) -> something {
+  x
+}
+
+
+--- gleam run output ----------------
+[31;1mruntime error[39m: assert[0m
+
+failing assertion
+
+stacktrace:
+  main.main[90m src/main.gleam:6[0m
