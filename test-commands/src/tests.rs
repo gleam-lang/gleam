@@ -329,3 +329,17 @@ fn publish_v0_package() {
 
     insta::assert_snapshot!("Cannot publish v0 package", &error.pretty_string());
 }
+
+#[test]
+fn publish_default_main() {
+    let package = package("publishing_default_main");
+
+    let error = Command::Publish {
+        replace: false,
+        yes: true,
+    }
+    .run(package)
+    .unwrap_err();
+
+    insta::assert_snapshot!("Cannot publish default main", &error.pretty_string());
+}
