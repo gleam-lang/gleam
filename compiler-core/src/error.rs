@@ -484,6 +484,8 @@ pub enum Error {
         version: Version,
         error: String,
     },
+    /// This happens when someone tries publishing a v0 package.
+    CannotPublishV0,
 }
 
 #[derive(Debug, Eq, PartialEq, Clone, Copy)]
@@ -1637,6 +1639,24 @@ Please add public functions, types, or constants to these modules, or remove the
                 level: Level::Error,
                 hint: None,
                 location: None,
+            }],
+
+            Error::CannotPublishV0 => vec![Diagnostic {
+                title: "Cannot publish v0 package".into(),
+                text: wrap_format!(
+                    "Gleam's package manager relies on semantic versioning to \
+resolve versions and update packages, but semantic versioning does not apply \
+to 0.x.x releases. Change this package's version to 1.0.0 to release it."
+                ),
+                level: Level::Error,
+                location: None,
+                hint: Some(
+                    "If you are looking to get feedback on a pre release, \
+consider publishing the package as a release candidate or using Git \
+dependencies instead: \
+https://gleam.run/documentation/gleam-toml-reference/#Git-dependencies"
+                        .into(),
+                ),
             }],
 
             Error::UnableToFindProjectRoot { path } => {
@@ -3113,6 +3133,7 @@ public API so cannot be published"
             Error::ReadPackageMetadata { error, .. } => {
                 eco_format!("reading package metadata failed: {error}")
             }
+            Error::CannotPublishV0 => "Cannot publish a v0 package".into(),
         }
     }
 }

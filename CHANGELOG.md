@@ -84,6 +84,11 @@
   can still be set if needed.
   ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
 
+- The build tool no longer allows publishing 0.x.y packages.
+  It will now prompt to publish a release candidate or use Git dependencies
+  instead: https://gleam.run/documentation/gleam-toml-reference/#Git-dependencies.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
 - `gleam new` now has an option to skip the creation of a README file, through
   the `--skip-readme` option.
   ([Pedro Francisco](https://github.com/mine-tech-oficial))
