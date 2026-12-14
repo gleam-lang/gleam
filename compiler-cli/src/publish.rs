@@ -35,11 +35,9 @@ const CORE_TEAM_PUBLISH_PASSWORD: &str = "Trans rights are human rights";
 pub fn command(paths: &ProjectPaths, replace: bool, i_am_sure: bool) -> Result<()> {
     let mut config = crate::config::root_config(paths)?;
 
-    let should_publish = check_for_gleam_prefix(&config)?
-        && check_for_version_zero(&config)?
-        && check_repo_url(&config, i_am_sure)?;
-
+    let should_publish = check_for_gleam_prefix(&config)? && check_repo_url(&config, i_am_sure)?;
     check_for_invalid_readme(&config, paths)?;
+    check_for_version_zero(&config)?;
 
     if !should_publish {
         println!("Not publishing.");
@@ -362,26 +360,12 @@ valid, {} returned status {}",
 }
 
 /// Ask for confirmation if the package name if a v0.x.x version
-fn check_for_version_zero(config: &PackageConfig) -> Result<bool, Error> {
-    if config.version.major != 0 {
-        return Ok(true);
+fn check_for_version_zero(config: &PackageConfig) -> Result<(), Error> {
+    if config.version.major == 0 {
+        Err(Error::CannotPublishV0)
+    } else {
+        Ok(())
     }
-
-    println!(
-        "You are about to publish a release that is below version 1.0.0.
-
-Semantic versioning doesn't apply to version 0.x.x releases, so your
-users will not be protected from breaking changes. This can result
-in a poor user experience where packages can break unexpectedly with
-updates that would normally be safe.
-
-If your package is not ready to be used in production it should not
-be published.
-\n"
-    );
-    let should_publish = cli::confirm_with_text("I am not using semantic versioning")?;
-    println!();
-    Ok(should_publish)
 }
 
 /// Checks that the changes in this version match up with the bump in version
