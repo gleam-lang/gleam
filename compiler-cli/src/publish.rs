@@ -23,8 +23,9 @@ use gleam_core::{
 };
 use hexpm::version::{Range, Version};
 use itertools::Itertools;
+use regex::Regex;
 use sha2::Digest;
-use std::{collections::HashMap, io::Write};
+use std::{collections::HashMap, io::Write, sync::OnceLock};
 
 use crate::{
     build, cli, dependencies::HttpPackageFetcher, docs, fs, http::HttpClient, new::default_readme,
@@ -151,9 +152,24 @@ HTML documentation will work:
     Ok(())
 }
 
+static MARKDOWN_COMMENT: OnceLock<Regex> = OnceLock::new();
+
 fn check_for_invalid_readme(config: &PackageConfig, paths: &ProjectPaths) -> Result<(), Error> {
     let normalise = |string: String| {
-        string
+        // We need to start by stripping away all markdown comments, otherwise
+        // an empty markdown document with just some comments would erroneously
+        // be considered not empty!
+        MARKDOWN_COMMENT
+            .get_or_init(|| {
+                Regex::new("<!--(?s:.*?)-->")
+                    //              ^^^ ^^^ Match with any character until you run
+                    //                  into a '-->'
+                    //           ^^^ This means: within this non capturing group
+                    //               '.' should also match with newlines.
+                    //               We need it because comments can span multiple lines!
+                    .expect("readme comment RE regex")
+            })
+            .replace_all(&string, "")
             .trim()
             .replace("\r\n", "")
             .replace("\n", "")

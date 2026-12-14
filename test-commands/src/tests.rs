@@ -343,3 +343,37 @@ fn publish_default_main() {
 
     insta::assert_snapshot!("Cannot publish default main", &error.pretty_string());
 }
+
+#[test]
+fn publish_no_readme() {
+    let package = package("publishing_no_readme");
+
+    let error = Command::Publish {
+        replace: false,
+        yes: true,
+    }
+    .run(package)
+    .unwrap_err();
+
+    insta::assert_snapshot!(
+        "Cannot publish project with no readme",
+        &error.pretty_string()
+    );
+}
+
+#[test]
+fn publish_empty_readme() {
+    let package = package("publishing_empty_readme");
+
+    let error = Command::Publish {
+        replace: false,
+        yes: true,
+    }
+    .run(package)
+    .unwrap_err();
+
+    insta::assert_snapshot!(
+        "Cannot publish project with an empty readme",
+        &error.pretty_string()
+    );
+}
