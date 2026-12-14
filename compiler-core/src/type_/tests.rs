@@ -214,6 +214,7 @@ fn get_warnings(
         target,
         TargetSupport::NotEnforced,
         gleam_version,
+        true,
     );
     warnings.take().into_iter().collect_vec()
 }
@@ -474,6 +475,7 @@ pub fn infer_module_with_target(
         target,
         TargetSupport::NotEnforced,
         None,
+        true,
     )
     .expect("should successfully infer");
     ast.type_info
@@ -502,6 +504,7 @@ pub fn compile_module(
         Target::Erlang,
         TargetSupport::NotEnforced,
         None,
+        true,
     )
 }
 
@@ -513,6 +516,7 @@ pub fn compile_module_with_opts(
     target: Target,
     target_support: TargetSupport,
     gleam_version: Option<Range<Version>>,
+    warn_on_transitive_imports: bool,
 ) -> Outcome<TypedModule, Vec1<super::Error>> {
     let ids = UniqueIdGenerator::new();
     let mut modules = imbl::HashMap::new();
@@ -546,6 +550,7 @@ pub fn compile_module_with_opts(
             dev_dependencies: &HashSet::new(),
             target_support,
             package_config: &config,
+            warn_on_transitive_imports: true,
         }
         .infer_module(ast, line_numbers, "".into())
         .expect("should successfully infer");
@@ -575,6 +580,7 @@ pub fn compile_module_with_opts(
         dev_dependencies: &HashSet::from_iter(["dev_dependency".into()]),
         target_support: TargetSupport::Enforced,
         package_config: &config,
+        warn_on_transitive_imports,
     }
     .infer_module(ast, LineNumbers::new(src), "".into())
 }
@@ -596,6 +602,7 @@ pub fn module_error_with_target(
         target,
         TargetSupport::NotEnforced,
         None,
+        true,
     );
 
     let (error, names) = match outcome {
@@ -636,6 +643,7 @@ pub fn internal_module_error_with_target(
         target,
         TargetSupport::NotEnforced,
         None,
+        true,
     );
 
     let (error, names) = match outcome {
@@ -838,6 +846,7 @@ fn infer_module_type_retention_test() {
         dev_dependencies: &HashSet::new(),
         target_support: TargetSupport::Enforced,
         package_config: &config,
+        warn_on_transitive_imports: true,
     }
     .infer_module(module, LineNumbers::new(""), "".into())
     .expect("Should infer OK");
