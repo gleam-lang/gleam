@@ -377,3 +377,20 @@ fn publish_empty_readme() {
         &error.pretty_string()
     );
 }
+
+#[test]
+fn publish_default_readme() {
+    let package = package("publishing_default_readme");
+
+    let error = Command::Publish {
+        replace: false,
+        yes: true,
+    }
+    .run(package)
+    .unwrap_err();
+
+    insta::assert_snapshot!(
+        "Cannot publish project with a default readme",
+        &error.pretty_string()
+    );
+}
