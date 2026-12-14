@@ -7,6 +7,7 @@ pub fn main() -> Nil {
 }
 
 @external(erlang, "io", "format")
-fn print(string: String) -> Atom
+@external(javascript, "./ffi.mjs", "print")
+fn print(string: String) -> Untyped
 
-type Atom
+type Untyped

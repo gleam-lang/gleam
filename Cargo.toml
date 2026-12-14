@@ -95,3 +95,5 @@ src-span = { path = "./src-span" }
 tempfile = "3"
 # HTTP client
 reqwest = { version = "^0.13", default-features = false, features = ["rustls"] }
+# Further file system functions (i.e. copy directory)
+fs_extra = "1"

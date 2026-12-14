@@ -21,8 +21,6 @@ ctrlc = { version = "3", features = ["termination"] }
 rpassword = "7"
 # Async runtime
 tokio = { version = "1", features = ["rt", "rt-multi-thread"] }
-# Further file system functions (i.e. copy directory)
-fs_extra = "1"
 tracing-subscriber = { version = "0.3.23", features = ["fmt", "env-filter"] }
 # System trust store loading
 rustls-native-certs = "0.8"
@@ -46,6 +44,7 @@ clap = { workspace = true, features = ["derive"] }
 debug-ignore.workspace = true
 ecow.workspace = true
 flate2.workspace = true
+fs_extra.workspace = true
 futures.workspace = true
 hexpm = { path = "../hexpm" }
 http-serde.workspace = true
