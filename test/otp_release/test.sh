@@ -40,7 +40,7 @@ echo "the directory it happened to be built in"
 RELOCATED_PARENT=$(mktemp -d)
 RELOCATED_DIR="$RELOCATED_PARENT/otp-release"
 cp -r "$RELEASE_DIR" "$RELOCATED_DIR"
-chmod +x "$RELOCATED_DIR/entrypoint.sh"
+chmod +x "$RELOCATED_DIR/entrypoint_0.1.0.sh"
 RELOCATED_RELEASE="$RELOCATED_DIR/releases/0.1.0/otp_release_test"
 
 echo "Booting the relocated release and checking init:get_status() reaches"
@@ -73,18 +73,52 @@ if [ "$SSL_RUNNING" != "true" ]; then
 fi
 echo "ssl application (from extra_applications) is running"
 
-echo "Checking that the shipped entrypoint.sh itself boots the relocated release"
-"$RELOCATED_DIR/entrypoint.sh" run >entrypoint_output.txt 2>&1 &
+echo "Checking that the shipped entrypoint_0.1.0.sh itself boots the relocated release"
+"$RELOCATED_DIR/entrypoint_0.1.0.sh" run >entrypoint_output.txt 2>&1 &
 ENTRYPOINT_PID=$!
 sleep 1
 if ! kill -0 "$ENTRYPOINT_PID" 2>/dev/null; then
-  echo "ERROR: entrypoint.sh run exited unexpectedly"
+  echo "ERROR: entrypoint_0.1.0.sh run exited unexpectedly"
   cat entrypoint_output.txt
   exit 1
 fi
 kill "$ENTRYPOINT_PID" 2>/dev/null || true
 wait "$ENTRYPOINT_PID" 2>/dev/null || true
-echo "entrypoint.sh booted the relocated release successfully"
+echo "entrypoint_0.1.0.sh booted the relocated release successfully"
+rm -f entrypoint_output.txt
+
+echo "Checking that exporting a second version into the same directory keeps"
+echo "the first version's entry point script intact, rather than overwriting"
+echo "it the way a fixed, unversioned entrypoint.sh name would"
+sed -i.bak 's/version = "0.1.0"/version = "0.2.0"/' gleam.toml
+rm -fr build
+g export otp-release
+cp -r build/otp-release/. "$RELOCATED_DIR/"
+mv gleam.toml.bak gleam.toml
+rm -fr build
+
+if [ ! -f "$RELOCATED_DIR/entrypoint_0.1.0.sh" ]; then
+  echo "ERROR: entrypoint_0.1.0.sh should still exist after copying 0.2.0's release in"
+  exit 1
+fi
+if [ ! -f "$RELOCATED_DIR/entrypoint_0.2.0.sh" ]; then
+  echo "ERROR: entrypoint_0.2.0.sh should have been added alongside entrypoint_0.1.0.sh"
+  exit 1
+fi
+echo "both entrypoint_0.1.0.sh and entrypoint_0.2.0.sh are present"
+
+echo "Checking that entrypoint_0.1.0.sh still boots its own release after 0.2.0 was copied in"
+"$RELOCATED_DIR/entrypoint_0.1.0.sh" run >entrypoint_output.txt 2>&1 &
+ENTRYPOINT_PID=$!
+sleep 1
+if ! kill -0 "$ENTRYPOINT_PID" 2>/dev/null; then
+  echo "ERROR: entrypoint_0.1.0.sh run exited unexpectedly after 0.2.0 was copied in"
+  cat entrypoint_output.txt
+  exit 1
+fi
+kill "$ENTRYPOINT_PID" 2>/dev/null || true
+wait "$ENTRYPOINT_PID" 2>/dev/null || true
+echo "entrypoint_0.1.0.sh still boots its own release correctly"
 
 rm -rf "$RELOCATED_PARENT" entrypoint_output.txt
 

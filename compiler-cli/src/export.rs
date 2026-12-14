@@ -367,9 +367,19 @@ pub(crate) fn otp_release(paths: &ProjectPaths) -> Result<()> {
     )?;
     make_boot_script(&rel_path, &out)?;
 
+    // The entry point scripts are named after the release version, rather
+    // than reusing `erlang-shipment`'s fixed `entrypoint.{sh,ps1}` names,
+    // because unlike that command's output, this one is designed to have
+    // several versions of it copied into the same directory (so that an
+    // older version already running can still be restarted), and a fixed
+    // name would mean the newest version's entry point silently overwrote
+    // every older one's as soon as it was copied in.
+    let entrypoint_posix_shell = format!("entrypoint_{release_version}.sh");
+    let entrypoint_powershell = format!("entrypoint_{release_version}.ps1");
+
     // POSIX Shell entry point script.
     write_otp_release_entrypoint_script(
-        &out.join(ENTRYPOINT_FILENAME_POSIX_SHELL),
+        &out.join(&entrypoint_posix_shell),
         ENTRYPOINT_TEMPLATE_OTP_RELEASE_POSIX_SHELL,
         &release_name,
         &release_version,
@@ -377,7 +387,7 @@ pub(crate) fn otp_release(paths: &ProjectPaths) -> Result<()> {
 
     // PowerShell entry point script.
     write_otp_release_entrypoint_script(
-        &out.join(ENTRYPOINT_FILENAME_POWERSHELL),
+        &out.join(&entrypoint_powershell),
         ENTRYPOINT_TEMPLATE_OTP_RELEASE_POWERSHELL,
         &release_name,
         &release_version,
@@ -391,8 +401,8 @@ Your OTP release has been generated to {out}.
 
 It can be copied to a compatible server with Erlang installed and run with
 one of the following scripts:
-    - {ENTRYPOINT_FILENAME_POWERSHELL} (PowerShell script)
-    - {ENTRYPOINT_FILENAME_POSIX_SHELL} (POSIX Shell script)
+    - {entrypoint_powershell} (PowerShell script)
+    - {entrypoint_posix_shell} (POSIX Shell script)
 ",
     );
 
