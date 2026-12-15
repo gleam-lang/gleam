@@ -14,4 +14,3 @@ gleam-cli = { path = "../compiler-cli" }
 camino = { workspace = true, features = ["serde1"] }
 tempfile.workspace = true
 insta.workspace = true
-fs_extra.workspace = true

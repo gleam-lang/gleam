@@ -301,3 +301,72 @@ fn write_private_sets_owner_only_permissions() {
     let content = std::fs::read_to_string(file_path.as_std_path()).unwrap();
     assert_eq!(content, "secret content");
 }
+
+#[cfg(unix)]
+#[test]
+fn copy_directory() {
+    use std::path::PathBuf;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
+
+    let source = root.join("source");
+    super::mkdir(&source).unwrap();
+    let out = root.join("destination");
+
+    // root/
+    //   source/
+    //     one/one/one.txt
+    //     two/two.txt
+    //     three
+    //     four (symlink to file)
+    //     five (symlink to directory)
+    //     six (dangling symlink)
+    // four-target
+    // five-target/
+
+    super::mkdir(source.join("one")).unwrap();
+    super::mkdir(source.join("one/one")).unwrap();
+    super::mkdir(source.join("two")).unwrap();
+    super::write(&source.join("one/one/one.txt"), "111").unwrap();
+    super::write(&source.join("two/two.txt"), "22").unwrap();
+    super::write(&source.join("three"), "3").unwrap();
+
+    // Symlink to a file
+    std::os::unix::fs::symlink(PathBuf::from("../four-target"), &source.join("four")).unwrap();
+    super::write(&root.join("four-target"), "Hi!").unwrap();
+
+    // Symlink to a directory
+    std::os::unix::fs::symlink(PathBuf::from("../five-target"), &source.join("five")).unwrap();
+    super::mkdir(&root.join("five-target")).unwrap();
+
+    // Dangling symlink
+    std::os::unix::fs::symlink(PathBuf::from("../six-target"), &source.join("six")).unwrap();
+
+    // Copy the directory
+    super::copy_dir(source, &out).unwrap();
+
+    // The directories were copied
+    assert!(out.join("one").is_dir());
+    assert!(out.join("one/one").is_dir());
+    assert!(out.join("two").is_dir());
+
+    // The files were copied
+    assert_eq!(super::read(out.join("one/one/one.txt")).unwrap(), "111");
+    assert_eq!(super::read(out.join("two/two.txt")).unwrap(), "22");
+    assert_eq!(super::read(out.join("three")).unwrap(), "3");
+
+    // The symlinks were copied
+    assert_eq!(
+        super::read_link(&out.join("four")).unwrap(),
+        PathBuf::from("../four-target")
+    );
+    assert_eq!(
+        super::read_link(&out.join("five")).unwrap(),
+        PathBuf::from("../five-target")
+    );
+    assert_eq!(
+        super::read_link(&out.join("six")).unwrap(),
+        PathBuf::from("../six-target")
+    );
+}

@@ -393,7 +393,6 @@ where
         let package = self.paths.build_packages_package(package_name);
 
         tracing::debug!("copying_package_to_build");
-        self.io.mkdir(&package_build)?;
         self.io.copy_dir(&package, &package_build)?;
 
         let env = vec![
@@ -485,7 +484,7 @@ where
             let dep_dest = mix_build_lib_dir.join(dep.as_str());
             if self.io.is_directory(&dep_source) && !self.io.is_directory(&dep_dest) {
                 tracing::debug!("linking_{}_to_build", dep);
-                self.io.symlink_dir(&dep_source, &dep_dest)?;
+                self.io.symlink(&dep_source, &dep_dest)?;
             }
         }
 
@@ -519,7 +518,7 @@ where
             let source = mix_build_dir.join("lib").join(application_name.as_str());
             if self.io.is_directory(&source) && !self.io.is_directory(&dest) {
                 tracing::debug!("linking_{}_to_build", application_name);
-                self.io.symlink_dir(&source, &dest)?;
+                self.io.symlink(&source, &dest)?;
             }
             Ok(())
         } else {

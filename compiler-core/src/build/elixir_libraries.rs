@@ -126,7 +126,7 @@ where
                 self.io.delete_directory(&dest)?;
             }
             tracing::debug!("linking_{}_to_build", name,);
-            self.io.symlink_dir(&source, &dest)?;
+            self.io.symlink(&source, &dest)?;
         }
 
         Ok(())

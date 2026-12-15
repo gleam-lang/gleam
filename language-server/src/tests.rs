@@ -215,8 +215,8 @@ impl FileSystemWriter for LanguageServerTestIO {
         self.io.hardlink(from, to)
     }
 
-    fn symlink_dir(&self, from: &Utf8Path, to: &Utf8Path) -> Result<()> {
-        self.io.symlink_dir(from, to)
+    fn symlink(&self, from: &Utf8Path, to: &Utf8Path) -> Result<()> {
+        self.io.symlink(from, to)
     }
 
     fn delete_file(&self, path: &Utf8Path) -> Result<()> {
