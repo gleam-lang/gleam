@@ -215,8 +215,8 @@ fn generate_variant_message(type_name: &str) -> String {
     format!("Generate `{type_name}` variant")
 }
 const EXTRACT_RECORD: &str = "Extract record";
-const WRAP_IN_OK: &str = "Wrap in Ok";
-const WRAP_IN_ERROR: &str = "Wrap in Error";
+const WRAP_IN_OK: &str = "Wrap in `Ok`";
+const WRAP_IN_ERROR: &str = "Wrap in `Error`";
 
 macro_rules! assert_code_action {
     ($title:expr, $code:literal, $range_selector:expr $(,)?) => {

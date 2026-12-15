@@ -14006,7 +14006,7 @@ pub fn code_action_wrap_in_result_constructor(
 
         text_edits.replace(location, format!("{constructor}({expr_src})"));
 
-        let action_name = format!("Wrap in {constructor}");
+        let action_name = format!("Wrap in `{constructor}`");
         CodeActionBuilder::new(&action_name)
             .kind(CodeActionKind::QuickFix)
             .changes(params.text_document.uri.clone(), text_edits.edits)
