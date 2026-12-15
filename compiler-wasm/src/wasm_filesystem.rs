@@ -62,7 +62,7 @@ impl FileSystemWriter for WasmFileSystem {
         Ok(())
     }
 
-    fn symlink_dir(&self, _: &Utf8Path, _: &Utf8Path) -> Result<(), Error> {
+    fn symlink(&self, _: &Utf8Path, _: &Utf8Path) -> Result<(), Error> {
         Ok(())
     }
 

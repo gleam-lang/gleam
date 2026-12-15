@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2020 The Gleam contributors
 
+#[cfg(test)]
+mod tests;
+
 use gleam_core::{
     Result, Warning,
     build::{NullTelemetry, Target},
@@ -27,9 +30,6 @@ use std::{
 use camino::{ReadDirUtf8, Utf8Path, Utf8PathBuf};
 
 use crate::{beam_compiler::BeamCompilerInstance, dependencies, lsp::LspLocker};
-
-#[cfg(test)]
-mod tests;
 
 /// Return the current directory as a UTF-8 Path
 pub fn get_current_directory() -> Result<Utf8PathBuf, Error> {
@@ -168,14 +168,31 @@ fn is_same_file(left: &Utf8Path, right: &Utf8Path) -> Result<bool, Error> {
 }
 
 pub fn modification_time(path: &Utf8Path) -> std::result::Result<SystemTime, Error> {
-    path.metadata()
-        .map(|m| m.modified().unwrap_or_else(|_| SystemTime::now()))
-        .map_err(|error| Error::FileIo {
-            action: FileIoAction::ReadMetadata,
-            kind: FileKind::File,
-            path: path.to_path_buf(),
-            cause: FileIoCause::std_io(error),
-        })
+    read_metadata(path).map(|m| m.modified().unwrap_or_else(|_| SystemTime::now()))
+}
+
+/// Read the metadata of the file.
+///
+/// If it is a symlink then the symlink metadata is read.
+///
+fn read_metadata(path: &Utf8Path) -> std::result::Result<std::fs::Metadata, Error> {
+    std::fs::symlink_metadata(path).map_err(|error| Error::FileIo {
+        action: FileIoAction::ReadMetadata,
+        kind: FileKind::File,
+        path: path.to_path_buf(),
+        cause: FileIoCause::std_io(error),
+    })
+}
+
+/// Read the target of a symlink.
+///
+pub fn read_link(path: &Utf8Path) -> std::result::Result<std::path::PathBuf, Error> {
+    std::fs::read_link(path).map_err(|error| Error::FileIo {
+        action: FileIoAction::ReadLink,
+        kind: FileKind::File,
+        path: path.to_path_buf(),
+        cause: FileIoCause::std_io(error),
+    })
 }
 
 impl FileSystemWriter for ProjectIO {
@@ -199,8 +216,8 @@ impl FileSystemWriter for ProjectIO {
         hardlink(from, to)
     }
 
-    fn symlink_dir(&self, from: &Utf8Path, to: &Utf8Path) -> Result<(), Error> {
-        symlink_dir(from, to)
+    fn symlink(&self, from: &Utf8Path, to: &Utf8Path) -> Result<(), Error> {
+        symlink(from, to)
     }
 
     fn delete_file(&self, path: &Utf8Path) -> Result<()> {
@@ -360,16 +377,16 @@ pub fn write(path: &Utf8Path, text: &str) -> Result<(), Error> {
 pub fn make_executable(path: impl AsRef<Utf8Path>) -> Result<(), Error> {
     use std::os::unix::fs::PermissionsExt;
     tracing::debug!(path = ?path.as_ref(), "setting_permissions");
+    set_permissions(path.as_ref(), std::fs::Permissions::from_mode(0o755))
+}
 
-    std::fs::set_permissions(path.as_ref(), std::fs::Permissions::from_mode(0o755)).map_err(
-        |error| Error::FileIo {
-            action: FileIoAction::UpdatePermissions,
-            kind: FileKind::File,
-            path: path.as_ref().to_path_buf(),
-            cause: FileIoCause::std_io(error),
-        },
-    )?;
-    Ok(())
+fn set_permissions(path: &Utf8Path, permissions: std::fs::Permissions) -> Result<()> {
+    std::fs::set_permissions(path, permissions).map_err(|error| Error::FileIo {
+        action: FileIoAction::UpdatePermissions,
+        kind: FileKind::File,
+        path: path.to_path_buf(),
+        cause: FileIoCause::std_io(error),
+    })
 }
 
 #[cfg(not(target_family = "unix"))]
@@ -614,16 +631,17 @@ pub fn create_tar_archive(outputs: Vec<OutputFile>) -> Result<Vec<u8>, Error> {
         .map_err(|error| Error::Gzip(error.to_string()))
 }
 
-pub fn mkdir(path: impl AsRef<Utf8Path> + Debug) -> Result<(), Error> {
-    if path.as_ref().exists() {
+pub fn mkdir(path: impl AsRef<Utf8Path>) -> Result<(), Error> {
+    let path = path.as_ref();
+    if path.exists() {
         return Ok(());
     }
 
     tracing::debug!(path=?path, "creating_directory");
 
-    std::fs::create_dir_all(path.as_ref()).map_err(|error| Error::FileIo {
+    std::fs::create_dir_all(path).map_err(|error| Error::FileIo {
         kind: FileKind::Directory,
-        path: Utf8PathBuf::from(path.as_ref()),
+        path: Utf8PathBuf::from(&path),
         action: FileIoAction::Create,
         cause: FileIoCause::std_io(error),
     })
@@ -711,6 +729,15 @@ pub fn buffered_reader<P: AsRef<Utf8Path>>(path: P) -> Result<impl BufRead, Erro
     Ok(BufReader::new(reader))
 }
 
+fn copy_symlink(path: impl AsRef<Utf8Path>, to: impl AsRef<Utf8Path>) -> Result<(), Error> {
+    let path = path.as_ref();
+    let to = to.as_ref();
+    tracing::debug!(from=?path, to=?to, "copying_symlink");
+    let link_target = read_link(path)?;
+    let link_target = Utf8PathBuf::from_path_buf(link_target).expect("non UTF8 path");
+    symlink(link_target, to)
+}
+
 pub fn copy(path: impl AsRef<Utf8Path>, to: impl AsRef<Utf8Path>) -> Result<(), Error> {
     let path = path.as_ref();
     let to = to.as_ref();
@@ -726,44 +753,89 @@ pub fn copy(path: impl AsRef<Utf8Path>, to: impl AsRef<Utf8Path>) -> Result<(), 
         .map(|_| ())
 }
 
-pub fn copy_dir(path: impl AsRef<Utf8Path>, to: impl AsRef<Utf8Path>) -> Result<(), Error> {
-    let path = path.as_ref();
+/// Copy a directory and its contents to a new location.
+///
+/// Panics when copying a directory into itself.
+///
+/// Symlinks are copied as-is. They are not dereferenced.
+///
+/// Hardlinks are not checked for in any way, so they could be used to trick
+/// the check that prevents copying a directory into itself. This would not
+/// be desireable.
+///
+pub fn copy_dir(from: impl AsRef<Utf8Path>, to: impl AsRef<Utf8Path>) -> Result<(), Error> {
+    let from = from.as_ref();
     let to = to.as_ref();
-    tracing::debug!(from=?path, to=?to, "copying_directory");
 
-    let options = fs_extra::dir::CopyOptions::new()
-        .copy_inside(false)
-        .content_only(true);
-    match fs_extra::dir::copy(path, to, &options) {
-        Ok(_) => Ok(()),
-        Err(error) => Err(Error::FileIo {
-            action: FileIoAction::Copy(Some(to.to_path_buf())),
-            kind: FileKind::Directory,
-            path: Utf8PathBuf::from(path),
-            cause: if let fs_extra::error::ErrorKind::NotFound = error.kind {
-                FileIoCause::NotFound
-            } else {
-                FileIoCause::Other(error.to_string())
-            },
-        }),
+    // Simplest case: it's not a directory. Copy the file and move on.
+    if from.is_file() {
+        return copy(from, to);
     }
+
+    tracing::debug!(from=?from, to=?to, "copying_directory");
+
+    assert!(
+        !to.starts_with(from),
+        "invalid file operation: attempting to copy directory into itself"
+    );
+
+    mkdir(to)?;
+
+    let paths = ignore::WalkBuilder::new(from)
+        .follow_links(false)
+        .standard_filters(false)
+        .build()
+        .filter_map(Result::ok)
+        .map(ignore::DirEntry::into_path)
+        .map(|path| Utf8PathBuf::from_path_buf(path).expect("Non Utf-8 Path"));
+
+    for path in paths {
+        let relative_path = path
+            .strip_prefix(from)
+            .expect("child must be relative to parent");
+
+        let target_path = {
+            let mut target_path = to.to_path_buf();
+            target_path.push(relative_path);
+            target_path
+        };
+
+        let metadata = read_metadata(&path)?;
+
+        if metadata.is_symlink() {
+            copy_symlink(path, &target_path)?;
+        } else if metadata.is_dir() {
+            mkdir(&target_path)?;
+            set_permissions(&target_path, metadata.permissions())?;
+        } else {
+            copy(path, &target_path)?;
+        }
+    }
+
+    Ok(())
 }
 
-pub fn symlink_dir(src: impl AsRef<Utf8Path>, dest: impl AsRef<Utf8Path>) -> Result<(), Error> {
+pub fn symlink(src: impl AsRef<Utf8Path>, dest: impl AsRef<Utf8Path>) -> Result<(), Error> {
     let src = src.as_ref();
     let dest = dest.as_ref();
     tracing::debug!(src=?src, dest=?dest, "symlinking");
-    let src = canonicalise(src)?;
 
     #[cfg(target_family = "windows")]
-    let result = std::os::windows::fs::symlink_dir(&src, dest);
+    let result = std::fs::metadata(&src).and_then(|metadata| {
+        if metadata.is_dir() {
+            std::os::windows::fs::symlink_dir(&src, dest)
+        } else {
+            std::os::windows::fs::symlink_file(&src, dest)
+        }
+    });
+
     #[cfg(not(target_family = "windows"))]
-    let result = std::os::unix::fs::symlink(&src, dest);
+    let result = std::os::unix::fs::symlink(src, dest);
 
     result.map_err(|error| Error::FileIo {
         action: FileIoAction::Link(dest.to_path_buf()),
         kind: FileKind::File,
-        path: src,
+        path: src.to_path_buf(),
         cause: FileIoCause::std_io(error),
     })?;
     Ok(())

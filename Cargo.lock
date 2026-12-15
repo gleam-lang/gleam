@@ -1530,7 +1530,6 @@ dependencies = [
  "ecow",
  "erlang-consult",
  "flate2",
- "fs_extra",
  "fslock",
  "futures",
  "gen-lsp-types",
@@ -3944,7 +3943,6 @@ name = "test-commands"
 version = "1.20.0-rc1"
 dependencies = [
  "camino",
- "fs_extra",
  "gleam-cli",
  "gleam-core",
  "insta",
