@@ -1,6 +1,6 @@
 ---
 source: language-server/src/tests/action.rs
-expression: "fn wibble(_arg) -> Int {\n  1\n}\n\nfn wobble(res: Result(Int, Nil)) -> Int {\n  todo\n}\n\nfn go() {\n    wobble(wibble(2))\n}"
+expression: "fn wibble(_arg) -> Int {\n  1\n}\n\nfn wobble(res: Result(Int, Nil)) -> Int {\n  todo\n}\n\nfn go() {\n  wobble(wibble(2))\n}"
 ---
 ----- BEFORE ACTION
 fn wibble(_arg) -> Int {
@@ -12,8 +12,8 @@ fn wobble(res: Result(Int, Nil)) -> Int {
 }
 
 fn go() {
-    wobble(wibble(2))
-                  ↑  
+  wobble(wibble(2))
+                ↑  
 }
 
 
@@ -27,5 +27,5 @@ fn wobble(res: Result(Int, Nil)) -> Int {
 }
 
 fn go() {
-    wobble(Ok(wibble(2)))
+  wobble(Ok(wibble(2)))
 }

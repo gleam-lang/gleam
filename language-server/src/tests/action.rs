@@ -17072,7 +17072,7 @@ fn wrap_ok_function_return_test() {
 }
 
 fn go() -> Result(Int, Nil) {
-    wibble(2)
+  wibble(2)
 }",
         find_position_of("2").to_selection()
     );
@@ -17091,7 +17091,7 @@ fn wobble(res: Result(Int, Nil)) -> Int {
 }
 
 fn go() {
-    wobble(wibble(2))
+  wobble(wibble(2))
 }",
         find_position_of("2").to_selection()
     );

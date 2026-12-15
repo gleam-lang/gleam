@@ -1,6 +1,6 @@
 ---
 source: language-server/src/tests/action.rs
-expression: "fn wibble(_arg) -> Int {\n  1\n}\n\nfn go() -> Result(Int, Nil) {\n    wibble(2)\n}"
+expression: "fn wibble(_arg) -> Int {\n  1\n}\n\nfn go() -> Result(Int, Nil) {\n  wibble(2)\n}"
 ---
 ----- BEFORE ACTION
 fn wibble(_arg) -> Int {
@@ -8,8 +8,8 @@ fn wibble(_arg) -> Int {
 }
 
 fn go() -> Result(Int, Nil) {
-    wibble(2)
-           ↑ 
+  wibble(2)
+         ↑ 
 }
 
 
@@ -19,5 +19,5 @@ fn wibble(_arg) -> Int {
 }
 
 fn go() -> Result(Int, Nil) {
-    Ok(wibble(2))
+  Ok(wibble(2))
 }
