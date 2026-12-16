@@ -1,13 +1,13 @@
 ---
 source: compiler-core/src/erlang/tests/bit_arrays.rs
-expression: "\nimport sizes\n\npub fn go(data) {\n  let assert <<value:size(sizes.byte_size)>> = data\n  value\n}\n"
+expression: "\nimport wibble\n\npub fn go(data) {\n  let assert <<value:size(wibble.wobble)>> = data\n  value\n}\n"
 ---
 ----- SOURCE CODE
 
-import sizes
+import wibble
 
 pub fn go(data) {
-  let assert <<value:size(sizes.byte_size)>> = data
+  let assert <<value:size(wibble.wobble)>> = data
   value
 }
 
@@ -32,9 +32,9 @@ go(Data) ->
                 function => ~"go",
                 line => 5,
                 value => _value,
-                start => 35,
-                'end' => 84,
-                pattern_start => 46,
-                pattern_end => 77
+                start => 36,
+                'end' => 83,
+                pattern_start => 47,
+                pattern_end => 76
             })
     end.

@@ -1,33 +1,31 @@
 ---
 source: compiler-core/src/javascript/tests/bit_arrays.rs
-assertion_line: 2825
-expression: "\nimport sizes\n\npub fn go(data) {\n  let assert <<value:size(sizes.byte_size)>> = data\n  value\n}\n"
-snapshot_kind: text
+expression: "\nimport wibble\n\npub fn go(data) {\n  let assert <<value:size(wibble.wobble)>> = data\n  value\n}\n"
 ---
 ----- SOURCE CODE
--- sizes.gleam
-pub const byte_size = 8
+-- wibble.gleam
+pub const wobble = 8
 
 -- main.gleam
 
-import sizes
+import wibble
 
 pub fn go(data) {
-  let assert <<value:size(sizes.byte_size)>> = data
+  let assert <<value:size(wibble.wobble)>> = data
   value
 }
 
 
 ----- COMPILED JAVASCRIPT
 import { makeError, bitArraySliceToInt } from "../gleam.mjs";
-import * as $sizes from "../sizes.mjs";
+import * as $wibble from "../wibble.mjs";
 
 const FILEPATH = "src/module.gleam";
 
 export function go(data) {
   let value;
-  if ($sizes.byte_size >= 0 && data.bitSize === $sizes.byte_size) {
-    value = bitArraySliceToInt(data, 0, $sizes.byte_size, true, false);
+  if ($wibble.wobble >= 0 && data.bitSize === $wibble.wobble) {
+    value = bitArraySliceToInt(data, 0, $wibble.wobble, true, false);
   } else {
     throw makeError(
       "let_assert",
@@ -36,7 +34,7 @@ export function go(data) {
       5,
       "go",
       "Pattern match failed, no pattern matched the value.",
-      { value: data, start: 35, end: 84, pattern_start: 46, pattern_end: 77 }
+      { value: data, start: 36, end: 83, pattern_start: 47, pattern_end: 76 }
     )
   }
   return value;

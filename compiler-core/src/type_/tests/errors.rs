@@ -196,11 +196,11 @@ fn bit_array_size_not_int_variable() {
 #[test]
 fn bit_array_size_not_int_qualified_constant() {
     assert_module_error!(
-        ("sizes", "pub const byte_size = 2.0"),
-        "import sizes
+        ("wibble", "pub const wobble = 2.0"),
+        "import wibble
 
 pub fn main() {
-  case <<1>> { <<_:size(sizes.byte_size)>> -> Nil }
+  case <<1>> { <<_:size(wibble.wobble)>> -> Nil }
 }"
     );
 }

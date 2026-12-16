@@ -4272,17 +4272,17 @@ pub fn go() -> Nil {
 #[test]
 fn rename_module_constant_in_bit_array_size_pattern() {
     assert_rename!(
-        ("sizes", "pub const byte_size = 8"),
+        ("wibble", "pub const wobble = 8"),
         "
-import sizes
+import wibble
 
 pub fn main() {
-  let assert <<value:size(sizes.byte_size)>> = <<1>>
+  let assert <<value:size(wibble.wobble)>> = <<1>>
   value
 }
 ",
-        "bit_size",
-        find_position_of("sizes.byte_size").under_char('b')
+        "wubble",
+        find_position_of("wibble.wobble").under_char('o')
     );
 }
 

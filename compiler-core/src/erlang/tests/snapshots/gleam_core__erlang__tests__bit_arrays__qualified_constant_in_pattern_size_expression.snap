@@ -1,15 +1,15 @@
 ---
 source: compiler-core/src/erlang/tests/bit_arrays.rs
-expression: "\nimport sizes\n\nconst local_size = 4\n\npub fn go(data) {\n  let assert <<value:size(sizes.multiplier * local_size)>> = data\n  value\n}\n"
+expression: "\nimport wibble\n\nconst wubble = 4\n\npub fn go(data) {\n  let assert <<value:size(wibble.wobble * wubble)>> = data\n  value\n}\n"
 ---
 ----- SOURCE CODE
 
-import sizes
+import wibble
 
-const local_size = 4
+const wubble = 4
 
 pub fn go(data) {
-  let assert <<value:size(sizes.multiplier * local_size)>> = data
+  let assert <<value:size(wibble.wobble * wubble)>> = data
   value
 }
 
@@ -34,9 +34,9 @@ go(Data) ->
                 function => ~"go",
                 line => 7,
                 value => _value,
-                start => 57,
-                'end' => 120,
-                pattern_start => 68,
-                pattern_end => 113
+                start => 54,
+                'end' => 110,
+                pattern_start => 65,
+                pattern_end => 103
             })
     end.

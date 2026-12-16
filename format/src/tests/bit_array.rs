@@ -576,7 +576,7 @@ fn preserve_user_inserted_curly_braces_with_binary_operators_when_line_is_long()
 fn simple_qualified_constant_in_pattern_size() {
     assert_format!(
         "pub fn main() {
-  let assert <<value:size(sizes.byte_size)>> = data
+  let assert <<value:size(wibble.wobble)>> = data
   value
 }
 "
@@ -587,7 +587,7 @@ fn simple_qualified_constant_in_pattern_size() {
 fn simple_qualified_constant_in_pattern_size_expression() {
     assert_format!(
         "pub fn main() {
-  let assert <<value:size(sizes.multiplier * local_size)>> = data
+  let assert <<value:size(wibble.wobble * wubble)>> = data
   value
 }
 "

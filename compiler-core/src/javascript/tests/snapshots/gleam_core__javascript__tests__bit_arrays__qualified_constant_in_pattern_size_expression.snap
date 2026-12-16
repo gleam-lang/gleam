@@ -1,40 +1,35 @@
 ---
 source: compiler-core/src/javascript/tests/bit_arrays.rs
-assertion_line: 2840
-expression: "\nimport sizes\n\nconst local_size = 4\n\npub fn go(data) {\n  let assert <<value:size(sizes.multiplier * local_size)>> = data\n  value\n}\n"
-snapshot_kind: text
+expression: "\nimport wibble\n\nconst wubble = 4\n\npub fn go(data) {\n  let assert <<value:size(wibble.wobble * wubble)>> = data\n  value\n}\n"
 ---
 ----- SOURCE CODE
--- sizes.gleam
-pub const multiplier = 2
+-- wibble.gleam
+pub const wobble = 2
 
 -- main.gleam
 
-import sizes
+import wibble
 
-const local_size = 4
+const wubble = 4
 
 pub fn go(data) {
-  let assert <<value:size(sizes.multiplier * local_size)>> = data
+  let assert <<value:size(wibble.wobble * wubble)>> = data
   value
 }
 
 
 ----- COMPILED JAVASCRIPT
 import { makeError, bitArraySliceToInt } from "../gleam.mjs";
-import * as $sizes from "../sizes.mjs";
+import * as $wibble from "../wibble.mjs";
 
 const FILEPATH = "src/module.gleam";
 
-const local_size = 4;
+const wubble = 4;
 
 export function go(data) {
   let value;
-  if (
-    $sizes.multiplier * local_size >= 0 &&
-    data.bitSize === $sizes.multiplier * local_size
-  ) {
-    value = bitArraySliceToInt(data, 0, $sizes.multiplier * local_size, true, false);
+  if ($wibble.wobble * wubble >= 0 && data.bitSize === $wibble.wobble * wubble) {
+    value = bitArraySliceToInt(data, 0, $wibble.wobble * wubble, true, false);
   } else {
     throw makeError(
       "let_assert",
@@ -43,7 +38,7 @@ export function go(data) {
       7,
       "go",
       "Pattern match failed, no pattern matched the value.",
-      { value: data, start: 57, end: 120, pattern_start: 68, pattern_end: 113 }
+      { value: data, start: 54, end: 110, pattern_start: 65, pattern_end: 103 }
     )
   }
   return value;

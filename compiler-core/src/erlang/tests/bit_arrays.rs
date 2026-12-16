@@ -533,12 +533,12 @@ pub fn go(wibble: String) {
 #[test]
 fn qualified_constant_in_pattern_size() {
     assert_erl!(
-        ("thepackage", "sizes", "pub const byte_size = 8"),
+        ("thepackage", "wibble", "pub const wobble = 8"),
         "
-import sizes
+import wibble
 
 pub fn go(data) {
-  let assert <<value:size(sizes.byte_size)>> = data
+  let assert <<value:size(wibble.wobble)>> = data
   value
 }
 "
@@ -548,14 +548,14 @@ pub fn go(data) {
 #[test]
 fn qualified_constant_in_pattern_size_expression() {
     assert_erl!(
-        ("thepackage", "sizes", "pub const multiplier = 2"),
+        ("thepackage", "wibble", "pub const wobble = 2"),
         "
-import sizes
+import wibble
 
-const local_size = 4
+const wubble = 4
 
 pub fn go(data) {
-  let assert <<value:size(sizes.multiplier * local_size)>> = data
+  let assert <<value:size(wibble.wobble * wubble)>> = data
   value
 }
 "
