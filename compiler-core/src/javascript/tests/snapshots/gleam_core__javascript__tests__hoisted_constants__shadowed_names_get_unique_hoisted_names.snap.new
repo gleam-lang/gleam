@@ -1,0 +1,25 @@
+---
+source: compiler-core/src/javascript/tests/hoisted_constants.rs
+assertion_line: 47
+expression: "\n   pub fn main() {\n     let x = [1]\n     let x = [2]\n     x\n   }\n   "
+---
+----- SOURCE CODE
+
+   pub fn main() {
+     let x = [1]
+     let x = [2]
+     x
+   }
+   
+
+----- COMPILED JAVASCRIPT
+import { List$Empty$const as $List$Empty$const, prepend as listPrepend } from "../gleam.mjs";
+
+let main$let$x;
+let main$let$x$1;
+
+export function main() {
+  let x = main$let$x ??= listPrepend(1, $List$Empty$const);
+  let x$1 = main$let$x$1 ??= listPrepend(2, $List$Empty$const);
+  return x$1;
+}

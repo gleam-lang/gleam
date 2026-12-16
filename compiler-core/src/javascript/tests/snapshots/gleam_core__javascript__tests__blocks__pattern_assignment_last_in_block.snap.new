@@ -1,0 +1,30 @@
+---
+source: compiler-core/src/javascript/tests/blocks.rs
+assertion_line: 317
+expression: "\npub fn main() {\n  let a = {\n    let b = #(1, 2)\n    let #(x, y) = b\n  }\n  a\n}\n"
+---
+----- SOURCE CODE
+
+pub fn main() {
+  let a = {
+    let b = #(1, 2)
+    let #(x, y) = b
+  }
+  a
+}
+
+
+----- COMPILED JAVASCRIPT
+let main$let$b;
+
+export function main() {
+  let _block;
+  {
+    let b = main$let$b ??= [1, 2];
+    let x = b[0];
+    let y = b[1];
+    _block = b;
+  }
+  let a = _block;
+  return a;
+}

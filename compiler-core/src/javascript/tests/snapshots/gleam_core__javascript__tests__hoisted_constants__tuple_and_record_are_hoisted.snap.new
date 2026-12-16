@@ -1,0 +1,41 @@
+---
+source: compiler-core/src/javascript/tests/hoisted_constants.rs
+assertion_line: 77
+expression: "\n   pub type Wibble {\n     Wibble(Int, Int)\n   }\n\n   pub fn main() {\n     let x = #(1, 2)\n     let y = Wibble(3, 4)\n     #(x, y)\n   }\n   "
+---
+----- SOURCE CODE
+
+   pub type Wibble {
+     Wibble(Int, Int)
+   }
+
+   pub fn main() {
+     let x = #(1, 2)
+     let y = Wibble(3, 4)
+     #(x, y)
+   }
+   
+
+----- COMPILED JAVASCRIPT
+import { CustomType as $CustomType } from "../gleam.mjs";
+
+export class Wibble extends $CustomType {
+  constructor($0, $1) {
+    super();
+    this[0] = $0;
+    this[1] = $1;
+  }
+}
+export const Wibble$Wibble = ($0, $1) => new Wibble($0, $1);
+export const Wibble$isWibble = (value) => value instanceof Wibble;
+export const Wibble$Wibble$0 = (value) => value[0];
+export const Wibble$Wibble$1 = (value) => value[1];
+
+let main$let$x;
+let main$let$y;
+
+export function main() {
+  let x = main$let$x ??= [1, 2];
+  let y = main$let$y ??= new Wibble(3, 4);
+  return [x, y];
+}
