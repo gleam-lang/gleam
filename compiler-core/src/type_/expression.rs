@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2020 The Gleam contributors
 
-use super::{pipe::PipeTyper, *};
+use super::{callback_return::CallbackReturnSources, pipe::PipeTyper, *};
 use crate::{
     STDLIB_PACKAGE_NAME,
     analyse::{infer_bit_array_option, name::check_argument_names},
@@ -302,6 +302,8 @@ pub(crate) struct ExprTyper<'a, 'b> {
 
     // Accumulated errors and warnings found while typing the expression
     pub(crate) problems: &'a mut Problems,
+
+    pub(crate) callback_return_sources: CallbackReturnSources,
 }
 
 impl<'a, 'b> ExprTyper<'a, 'b> {
@@ -349,6 +351,7 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
             current_function_definition: definition,
             minimum_required_version: Version::new(0, 1, 0),
             problems,
+            callback_return_sources: CallbackReturnSources::default(),
         }
     }
 
@@ -3983,6 +3986,13 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
             &arguments,
         );
 
+        self.callback_return_sources.record(
+            self.environment,
+            location,
+            &arguments_types,
+            &return_type,
+        );
+
         // When typing the function's arguments we don't care if the previous
         // expression panics or not because we want to provide a specialised
         // error message for this particular case.
@@ -4374,10 +4384,13 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
 
                 // Check that any return type is accurate.
                 if let Some(return_type) = return_type
-                    && let Err(error) = unify(return_type, body.last().type_())
+                    && let Err(error) = unify(return_type.clone(), body.last().type_())
                 {
+                    let callback_return_location = body_typer
+                        .callback_return_sources
+                        .value_location(body_typer.environment, body.last(), &return_type);
                     let error = error
-                        .return_annotation_mismatch()
+                        .return_annotation_mismatch(callback_return_location)
                         .into_error(body.last().type_defining_location());
                     body_typer.problems.error(error);
 

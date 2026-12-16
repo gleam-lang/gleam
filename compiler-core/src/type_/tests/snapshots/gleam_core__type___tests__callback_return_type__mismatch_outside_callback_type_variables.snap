@@ -1,0 +1,37 @@
+---
+source: compiler-core/src/type_/tests/callback_return_type.rs
+expression: "\nfn try(result: Result(a, e), f: fn(a) -> Result(b, e)) -> Result(b, e) {\n  case result {\n    Ok(value) -> f(value)\n    Error(error) -> Error(error)\n  }\n}\n\npub fn main() -> Result(Int, Nil) {\n  let result: Result(Int, String) = Ok(1)\n  use value <- try(result)\n  Ok(value)\n}\n"
+---
+----- SOURCE CODE
+
+fn try(result: Result(a, e), f: fn(a) -> Result(b, e)) -> Result(b, e) {
+  case result {
+    Ok(value) -> f(value)
+    Error(error) -> Error(error)
+  }
+}
+
+pub fn main() -> Result(Int, Nil) {
+  let result: Result(Int, String) = Ok(1)
+  use value <- try(result)
+  Ok(value)
+}
+
+
+----- ERROR
+error: Type mismatch
+   ┌─ /src/one/two.gleam:11:3
+   │
+11 │   use value <- try(result)
+   │   ^^^^^^^^^^^^^^^^^^^^^^^^
+
+The type of this returned value doesn't match the return type
+annotation of this function.
+
+Expected type:
+
+    Result(Int, Nil)
+
+Found type:
+
+    Result(Int, String)

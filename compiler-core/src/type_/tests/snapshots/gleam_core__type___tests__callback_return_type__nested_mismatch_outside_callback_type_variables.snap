@@ -1,0 +1,44 @@
+---
+source: compiler-core/src/type_/tests/callback_return_type.rs
+expression: "\nfn wibble(f: fn() -> a) -> a {\n  f()\n}\n\nfn try(result: Result(a, e), f: fn(a) -> Result(b, e)) -> Result(b, e) {\n  case result {\n    Ok(value) -> f(value)\n    Error(error) -> Error(error)\n  }\n}\n\npub fn main() -> Result(Int, Nil) {\n  let result: Result(Int, String) = Ok(1)\n  use <- wibble()\n  use value <- try(result)\n  Ok(value)\n}\n"
+---
+----- SOURCE CODE
+
+fn wibble(f: fn() -> a) -> a {
+  f()
+}
+
+fn try(result: Result(a, e), f: fn(a) -> Result(b, e)) -> Result(b, e) {
+  case result {
+    Ok(value) -> f(value)
+    Error(error) -> Error(error)
+  }
+}
+
+pub fn main() -> Result(Int, Nil) {
+  let result: Result(Int, String) = Ok(1)
+  use <- wibble()
+  use value <- try(result)
+  Ok(value)
+}
+
+
+----- ERROR
+error: Type mismatch
+   ┌─ /src/one/two.gleam:15:3
+   │
+15 │   use <- wibble()
+   │   ^^^^^^^^^^^^^^^
+16 │   use value <- try(result)
+   │   ------------------------ The returned type comes from this value
+
+The type of this returned value doesn't match the return type
+annotation of this function.
+
+Expected type:
+
+    Result(Int, Nil)
+
+Found type:
+
+    Result(Int, String)
