@@ -37,9 +37,18 @@ pub fn command(
     module: Option<String>,
     which: Which,
     no_print_progress: bool,
-) -> Result<(), Error> {
+) -> Result<i32, Error> {
     // Don't exit on ctrl+c as it is used by child Erlang shell
-    ctrlc::set_handler(move || {}).expect("Error setting Ctrl-C handler");
+    match ctrlc::set_handler(move || {}) {
+        // If the handler has already been set by another call to `command`, do
+        // not panic.
+        Ok(_) | Err(ctrlc::Error::MultipleHandlers) => (),
+
+        Err(error @ ctrlc::Error::NoSuchSignal(_)) | Err(error @ ctrlc::Error::System(_)) => {
+            panic!("Error setting Ctrl-C handler: {}", error)
+        }
+    };
+
     let command = setup(
         paths,
         arguments,
@@ -49,8 +58,7 @@ pub fn command(
         which,
         no_print_progress,
     )?;
-    let status = ProjectIO::new().exec(command)?;
-    std::process::exit(status);
+    ProjectIO::new().exec(command)
 }
 
 pub fn setup(
