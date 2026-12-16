@@ -394,3 +394,35 @@ fn publish_default_readme() {
         &error.pretty_string()
     );
 }
+
+#[test]
+fn root_package_is_not_compiled_when_running_a_dependency_module() {
+    let package = package("root_package_not_compiled_when_running_dep");
+
+    for target in [Target::Erlang, Target::JavaScript] {
+        // We start by removing the build directory to make sure we're in a known
+        // state.
+        std::fs::remove_dir_all(package.join("build")).unwrap();
+
+        let exit_status = Command::Run {
+            target: Some(target),
+            runtime: None,
+            module: Some("hello_joe".into()),
+            no_print_progress: true,
+            arguments: vec![],
+        }
+        .run(package.clone())
+        .expect("running dependency module should succeed");
+        assert_eq!(exit_status, 0);
+
+        Command::Run {
+            target: Some(target),
+            runtime: None,
+            module: None,
+            no_print_progress: true,
+            arguments: vec![],
+        }
+        .run(package.clone())
+        .expect_err("running module with error should fail, even if previous compilation succeded");
+    }
+}
