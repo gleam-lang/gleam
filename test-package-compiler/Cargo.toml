@@ -1,6 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2022 The Gleam contributors
+
 [package]
 name = "test-package-compiler"
-version = "1.17.0-rc1"
+version = "1.19.2"
 authors = ["Louis Pilfold <louis@lpil.uk>"]
 edition = "2024"
 license = "Apache-2.0"
@@ -9,10 +12,11 @@ license = "Apache-2.0"
 gleam-core = { path = "../compiler-core" }
 test-helpers-rs = { path = "../test-helpers-rs" }
 toml.workspace = true
-im.workspace = true
+imbl.workspace = true
 itertools.workspace = true
 regex.workspace = true
 camino.workspace = true
+ecow.workspace = true
 
 [dev-dependencies]
 insta.workspace = true

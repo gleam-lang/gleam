@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2023 The Gleam contributors
+
 use crate::engine::Compilation;
 
 use super::*;
@@ -151,7 +154,7 @@ fn compile_recompile() {
     // This time it does not compile the module again, instead using the
     // cache from the previous run.
     let response = engine.compile_please();
-    assert_eq!(response.result, Ok(()));
+    response.result.unwrap();
     assert!(response.warnings.is_empty());
     assert_eq!(response.compilation, Compilation::Yes(vec![]));
 

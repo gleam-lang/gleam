@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Gleam contributors
+
 use crate::assert_js;
 
 #[test]
@@ -620,5 +623,20 @@ pub fn main() {
   }
 }
 "
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5254
+#[test]
+fn wrong_precedence_with_case_guard() {
+    assert_js!(
+        r#"
+pub fn wibble(x) {
+  case x {
+    Ok(_) if False || True -> "Ok"
+    _ -> "Error"
+  }
+}
+"#
     );
 }

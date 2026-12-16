@@ -1,14 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2021 The Gleam contributors
+
 # https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html
 [advisories]
 db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
-ignore = [
-    "RUSTSEC-2025-0141"
-]
+
+# The `FIX-DEADLINE` lines are used by the test suite, and once the date
+# they specify has passed they will cause a deadline check test to fail. This
+# is to ensure that we do not forget to fix these.
+#
+[[advisories.ignore]]
+id = "RUSTSEC-2026-0374"
+reason = """
+basic-toml (used by askama): Unmaintained.
+
+https://github.com/askama-rs/askama/issues/794
+
+FIX-DEADLINE: 2027-01-29
+"""
+
+[[advisories.ignore]]
+id = "RUSTSEC-2026-0387"
+reason = """
+crypto-bigint (used by age): Multiple timing variability issues in operations
+intended to be constant-time
+
+FIX-DEADLINE: 2027-01-29
+"""
+
+[[advisories.ignore]]
+id = "RUSTSEC-2026-0620"
+reason = """
+curve25519-dalek (used by age): Correctness bug
+
+FIX-DEADLINE: 2027-02-03
+"""
 
 # https://embarkstudios.github.io/cargo-deny/checks/licenses/cfg.html
 [licenses]
 allow = [
+    "Apache-2.0 WITH LLVM-exception",
     "Apache-2.0",
     "BSD-3-Clause",
     "BSL-1.0",

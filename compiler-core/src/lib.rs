@@ -1,5 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Gleam contributors
+
 #![warn(
     clippy::all,
+    clippy::redundant_clone,
     clippy::dbg_macro,
     clippy::todo,
     clippy::mem_forget,
@@ -20,6 +24,8 @@
     clippy::option_option,
     clippy::verbose_file_reads,
     clippy::unnested_or_patterns,
+    clippy::default_trait_access,
+    clippy::format_push_string,
     rust_2018_idioms,
     missing_debug_implementations,
     missing_copy_implementations,
@@ -51,6 +57,7 @@
     clippy::match_like_matches_macro,
     clippy::inconsistent_struct_constructor,
     clippy::len_without_is_empty,
+    clippy::let_unit_value,
     // TODO: fix
     clippy::arc_with_non_send_sync,
 )]
@@ -61,6 +68,7 @@ extern crate pretty_assertions;
 
 pub mod analyse;
 pub mod ast;
+pub mod audit;
 pub mod bit_array;
 pub mod build;
 pub mod codegen;
@@ -71,23 +79,20 @@ pub mod docs;
 pub mod encryption;
 pub mod erlang;
 pub mod error;
-pub mod fix;
-pub mod format;
 pub mod hex;
 pub mod io;
 pub mod javascript;
-pub mod line_numbers;
 pub mod manifest;
 pub mod metadata;
 pub mod package_interface;
 pub mod parse;
 pub mod paths;
-pub mod pretty;
 pub mod requirement;
 pub mod strings;
 pub mod type_;
 pub mod uid;
 pub mod version;
+pub mod version_bump;
 pub mod warning;
 
 pub(crate) mod ast_folder;
@@ -95,7 +100,6 @@ mod call_graph;
 mod dep_tree;
 pub(crate) mod derivation_tree;
 pub mod exhaustiveness;
-pub(crate) mod inline;
 pub mod reference;
 
 #[cfg(test)]

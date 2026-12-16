@@ -1,16 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Gleam contributors
+
 use num_bigint::BigInt;
+use num_traits::Signed;
 use vec1::Vec1;
 
 use super::{decision::ASSIGNMENT_VAR, *};
 use crate::{
-    ast::*,
+    ast::{visit, *},
     exhaustiveness::StringEncoding,
-    line_numbers::LineNumbers,
-    pretty::*,
     type_::{
         ModuleValueConstructor, Type, TypedCallArg, ValueConstructor, ValueConstructorVariant,
+        error::{VariableDeclaration, VariableOrigin},
     },
 };
+use pretty_arena::*;
+use std::collections::HashSet;
 use std::sync::Arc;
 
 #[derive(Debug, Clone)]
@@ -118,6 +123,169 @@ enum CurrentFunction {
     Anonymous,
 }
 
+/// A visitor collecting all variables needing a loop assignment
+/// inside a tail-recursive function.
+struct FunctionParameterReferences<'a> {
+    /// The function we are currently analysing
+    function_name: &'a EcoString,
+    /// `true` if we are inside a nested anonymous function
+    inside_function_expression: bool,
+    /// `true` if we are inside a call to the function being analysed
+    inside_call_arguments: bool,
+    /// During a call, keeps track of all parameters that have been reassigned already
+    reassigned_parameters: HashSet<usize>,
+    /// The final collection of all parameters that are unsafe to mutate directly
+    loop_variable_arguments: HashSet<usize>,
+}
+
+impl FunctionParameterReferences<'_> {
+    pub fn collect(function_name: &EcoString, body: &[TypedStatement]) -> HashSet<usize> {
+        let mut visitor = FunctionParameterReferences {
+            function_name,
+            inside_function_expression: false,
+            inside_call_arguments: false,
+            reassigned_parameters: HashSet::new(),
+            loop_variable_arguments: HashSet::new(),
+        };
+
+        for statement in body {
+            visit::Visit::visit_typed_statement(&mut visitor, statement);
+        }
+
+        visitor.loop_variable_arguments
+    }
+
+    fn record_parameter_access(&mut self, index: usize) {
+        // A parameter becomes unsafe to mutate if we either capture it within
+        // the body of an anonymous function, or if during a call we already
+        // would've reassigned it.
+        if self.inside_function_expression || self.reassigned_parameters.contains(&index) {
+            let _ = self.loop_variable_arguments.insert(index);
+        }
+    }
+}
+
+impl<'ast> visit::Visit<'ast> for FunctionParameterReferences<'_> {
+    fn visit_typed_expr(&mut self, expression: &'ast TypedExpr) {
+        let previously_inside_function_expression = self.inside_function_expression;
+
+        // If we are inside a function expression, we have to assume that any argument
+        // captured might escape the current scope or loop iteration.
+        if let TypedExpr::Fn { .. } = expression {
+            self.inside_function_expression = true;
+        }
+
+        // If the expression we're visiting is a reference to one of our
+        // parameters, record it as visited.
+        if let Some(index) = expression_parameter_index(self.function_name, expression) {
+            self.record_parameter_access(index);
+        }
+
+        // If we are looking at a call to this function, assume it might be
+        // a tail call and mark parameters we use out-of-order as unsafe
+        // to mutate.
+        //
+        // This is not as accurate as it could be, we could instead scan at
+        // every tail-call site (where we also know it is in fact a tail call),
+        // checking which variables are actually reassigned in an unsafe way.
+        // This turned out to not justify its added complexity as its potential
+        // gains are offset by needing a separate variable for each tail call.
+        if !self.inside_function_expression
+            && !self.inside_call_arguments
+            && let TypedExpr::Call { fun, arguments, .. } = expression
+            && let Some((constructor, referenced_name)) = fun.var_constructor()
+            && let ValueConstructorVariant::ModuleFn { .. } = &constructor.variant
+            && referenced_name == self.function_name
+        {
+            // Only top-level calls can be tail-calls.
+            self.inside_call_arguments = true;
+            for (index, argument) in arguments.iter().enumerate() {
+                self.visit_typed_expr(&argument.value);
+
+                // If the original parameter is passed through in the same position,
+                // we don't need to track it as "reassigned" or mutated.
+                if !argument_is_original_parameter(self.function_name, &argument.value, index) {
+                    // For all others, we collect them here so that when we visit
+                    // the next argument expression up above and encounter it
+                    // again, we can mark it as needing a loop binding.
+                    let _ = self.reassigned_parameters.insert(index);
+                }
+            }
+            self.reassigned_parameters.clear();
+            self.inside_call_arguments = false;
+        } else {
+            visit::visit_typed_expr(self, expression);
+        }
+
+        self.inside_function_expression = previously_inside_function_expression;
+    }
+
+    fn visit_typed_clause_guard(&mut self, guard: &'ast TypedClauseGuard) {
+        if let ClauseGuard::Var { origin, .. } = guard
+            && let Some(index) = function_parameter_index(self.function_name, origin)
+        {
+            self.record_parameter_access(index);
+        }
+
+        visit::visit_typed_clause_guard(self, guard);
+    }
+
+    fn visit_typed_bit_array_size_variable(
+        &mut self,
+        _location: &'ast SrcSpan,
+        _module: &'ast Option<(EcoString, SrcSpan)>,
+        _name: &'ast EcoString,
+        constructor: &'ast Option<Box<ValueConstructor>>,
+        _type_: &'ast Arc<Type>,
+    ) {
+        if let Some(constructor) = constructor
+            && let ValueConstructorVariant::LocalVariable { origin, .. } = &constructor.variant
+            && let Some(index) = function_parameter_index(self.function_name, origin)
+        {
+            self.record_parameter_access(index);
+        }
+    }
+}
+
+/// Returns the parameter index for the variable pointed at by the given origin,
+/// if that variable is in fact a parameter for the given function.
+fn function_parameter_index(function_name: &EcoString, origin: &VariableOrigin) -> Option<usize> {
+    match &origin.declaration {
+        VariableDeclaration::FunctionParameter {
+            function_name: Some(declaring_function),
+            index,
+        } if declaring_function == function_name => Some(*index),
+
+        VariableDeclaration::LetPattern
+        | VariableDeclaration::UsePattern
+        | VariableDeclaration::ClausePattern
+        | VariableDeclaration::FunctionParameter { .. }
+        | VariableDeclaration::Generated => None,
+    }
+}
+
+/// Returns the parameter index for the variable pointed at by the given expression,
+/// if that variable is in fact a parameter for the given function.
+fn expression_parameter_index(function_name: &EcoString, expression: &TypedExpr) -> Option<usize> {
+    let (constructor, _) = expression.var_constructor()?;
+    match &constructor.variant {
+        ValueConstructorVariant::LocalVariable { origin, .. } => {
+            function_parameter_index(function_name, origin)
+        }
+        ValueConstructorVariant::ModuleConstant { .. }
+        | ValueConstructorVariant::ModuleFn { .. }
+        | ValueConstructorVariant::Record { .. } => None,
+    }
+}
+
+fn argument_is_original_parameter(
+    function_name: &EcoString,
+    argument: &TypedExpr,
+    index: usize,
+) -> bool {
+    expression_parameter_index(function_name, argument) == Some(index)
+}
+
 impl CurrentFunction {
     #[inline]
     fn can_recurse(&self) -> bool {
@@ -129,15 +297,107 @@ impl CurrentFunction {
     }
 }
 
+/// The variables in scope while generating the code for a function.
+///
+/// User variables are tracked in a map keyed by name, so a shadowed name can be
+/// given a unique JavaScript identifier. The compiler synthesised variables
+/// (the `$` case subject, `_pipe`, `_block`, ...) are held in their own fields
+/// instead. They can't be referenced by user code, and a branch that generates
+/// directly into its enclosing scope needs to restore the user variables while
+/// leaving the synthesised counters advanced, so that later code doesn't
+/// redeclare one of them.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Scope {
+    user_variables: imbl::HashMap<EcoString, usize>,
+    /// The highest suffix handed out for each user variable still declared in
+    /// the current JS scope, kept across a directly matching `case` branch so a
+    /// variable that leaked out of it is not redeclared by a later `let`.
+    high_water: imbl::HashMap<EcoString, usize>,
+    assignment: Option<usize>,
+    pipe: Option<usize>,
+    block: Option<usize>,
+    use_assignment: Option<usize>,
+    record_update: Option<usize>,
+    capture: Option<usize>,
+    assert_subject: Option<usize>,
+    assert_fail: Option<usize>,
+}
+
+impl Scope {
+    fn new(user_variables: imbl::HashMap<EcoString, usize>) -> Self {
+        Self {
+            user_variables,
+            ..Self::default()
+        }
+    }
+
+    /// The counter for a variable name, whether user or synthesised.
+    fn counter(&self, name: &str) -> Option<usize> {
+        match name {
+            ASSIGNMENT_VAR => self.assignment,
+            PIPE_VARIABLE => self.pipe,
+            BLOCK_VARIABLE => self.block,
+            USE_ASSIGNMENT_VARIABLE => self.use_assignment,
+            RECORD_UPDATE_VARIABLE => self.record_update,
+            CAPTURE_VARIABLE => self.capture,
+            ASSERT_SUBJECT_VARIABLE => self.assert_subject,
+            ASSERT_FAIL_VARIABLE => self.assert_fail,
+            _ => self.user_variables.get(name).copied(),
+        }
+    }
+
+    /// Set the counter for a variable name, whether user or synthesised.
+    pub(crate) fn set_counter(&mut self, name: &EcoString, value: usize) {
+        match name.as_str() {
+            ASSIGNMENT_VAR => self.assignment = Some(value),
+            PIPE_VARIABLE => self.pipe = Some(value),
+            BLOCK_VARIABLE => self.block = Some(value),
+            USE_ASSIGNMENT_VARIABLE => self.use_assignment = Some(value),
+            RECORD_UPDATE_VARIABLE => self.record_update = Some(value),
+            CAPTURE_VARIABLE => self.capture = Some(value),
+            ASSERT_SUBJECT_VARIABLE => self.assert_subject = Some(value),
+            ASSERT_FAIL_VARIABLE => self.assert_fail = Some(value),
+            _ => {
+                let _ = self.user_variables.insert(name.clone(), value);
+            }
+        }
+    }
+
+    /// Advance the counter for a name to its next suffix, skipping any suffix
+    /// already handed out for it in the current scope so a name that leaked out
+    /// of a directly matching branch can't be redeclared.
+    fn advance_counter(&mut self, name: &EcoString) {
+        let in_scope = self.counter(name).map_or(0, |i| i + 1);
+        let high_water = self.high_water.get(name).map_or(0, |i| i + 1);
+        let next = in_scope.max(high_water);
+        self.set_counter(name, next);
+        // Only user variables leak out of a directly matching branch; the
+        // synthesised counters survive the restore on their own.
+        if self.user_variables.contains_key(name) {
+            let _ = self.high_water.insert(name.clone(), next);
+        }
+    }
+
+    /// The user variables currently in scope.
+    pub(crate) fn user_variables(&self) -> &imbl::HashMap<EcoString, usize> {
+        &self.user_variables
+    }
+
+    /// Restore previously saved user variables, returning to a previous scope.
+    pub(crate) fn restore_user_variables(&mut self, previous: imbl::HashMap<EcoString, usize>) {
+        self.user_variables = previous;
+    }
+}
+
 #[derive(Debug)]
-pub(crate) struct Generator<'module, 'ast> {
+pub(crate) struct Generator<'module, 'ast, 'doc> {
     module_name: EcoString,
     src_path: EcoString,
     line_numbers: &'module LineNumbers,
     function_name: EcoString,
     function_arguments: Vec<Option<&'module EcoString>>,
     current_function: CurrentFunction,
-    pub current_scope_vars: im::HashMap<EcoString, usize>,
+    pub current_scope: Scope,
     pub function_position: Position,
     pub scope_position: Position,
     // We register whether these features are used within an expression so that
@@ -147,6 +407,9 @@ pub(crate) struct Generator<'module, 'ast> {
     // at the top level of the function to use in place of pushing new stack
     // frames.
     pub tail_recursion_used: bool,
+    /// Parameters whose current values must survive updates for the next iteration
+    /// and are unsafe to mutate directly.
+    pub loop_variable_arguments: HashSet<usize>,
     /// Statements to be compiled when lifting blocks into statement scope.
     /// For example, when compiling the following code:
     /// ```gleam
@@ -169,7 +432,7 @@ pub(crate) struct Generator<'module, 'ast> {
     /// let a = _block;
     /// ```
     ///
-    statement_level: Vec<Document<'ast>>,
+    statement_level: Vec<Document<'ast, 'doc>>,
 
     /// This will be true if we've generated a `let assert` statement that we know
     /// is guaranteed to throw.
@@ -180,8 +443,8 @@ pub(crate) struct Generator<'module, 'ast> {
     pub source_map_builder: Option<Rc<RefCell<DebugIgnore<sourcemap::SourceMapBuilder>>>>,
 }
 
-impl<'module, 'a> Generator<'module, 'a> {
-    #[allow(clippy::too_many_arguments)] // TODO: FIXME
+impl<'module, 'a, 'doc> Generator<'module, 'a, 'doc> {
+    #[expect(clippy::too_many_arguments)] // TODO: FIXME
     pub fn new(
         module_name: EcoString,
         src_path: EcoString,
@@ -189,17 +452,18 @@ impl<'module, 'a> Generator<'module, 'a> {
         function_name: EcoString,
         function_arguments: Vec<Option<&'module EcoString>>,
         tracker: &'module mut UsageTracker,
-        mut current_scope_vars: im::HashMap<EcoString, usize>,
+        initial_scope_vars: imbl::HashMap<EcoString, usize>,
         source_map_builder: Option<Rc<RefCell<DebugIgnore<sourcemap::SourceMapBuilder>>>>,
     ) -> Self {
+        let mut current_scope = Scope::new(initial_scope_vars);
         let mut current_function = CurrentFunction::Module;
         for &name in function_arguments.iter().flatten() {
             // Initialise the function arguments
-            let _ = current_scope_vars.insert(name.clone(), 0);
+            current_scope.set_counter(name, 0);
 
             // If any of the function arguments shadow the current function then
             // recursion is no longer possible.
-            if function_name.as_ref() == name {
+            if function_name.as_str() == name {
                 current_function = CurrentFunction::ModuleWithShadowingArgument;
             }
         }
@@ -211,7 +475,8 @@ impl<'module, 'a> Generator<'module, 'a> {
             function_name,
             function_arguments,
             tail_recursion_used: false,
-            current_scope_vars,
+            loop_variable_arguments: HashSet::new(),
+            current_scope,
             current_function,
             function_position: Position::Tail,
             scope_position: Position::Tail,
@@ -222,9 +487,9 @@ impl<'module, 'a> Generator<'module, 'a> {
     }
 
     pub fn local_var(&mut self, name: &EcoString) -> EcoString {
-        match self.current_scope_vars.get(name) {
+        match self.current_scope.counter(name) {
             None => {
-                let _ = self.current_scope_vars.insert(name.clone(), 0);
+                self.current_scope.set_counter(name, 0);
                 maybe_escape_identifier(name)
             }
             Some(0) => maybe_escape_identifier(name),
@@ -234,113 +499,135 @@ impl<'module, 'a> Generator<'module, 'a> {
     }
 
     pub fn next_local_var(&mut self, name: &EcoString) -> EcoString {
-        let next = self.current_scope_vars.get(name).map_or(0, |i| i + 1);
-        let _ = self.current_scope_vars.insert(name.clone(), next);
+        self.current_scope.advance_counter(name);
         self.local_var(name)
     }
 
     pub fn function_body(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         body: &'a [TypedStatement],
         arguments: &'a [TypedArg],
-    ) -> Document<'a> {
-        let body = self.statements(body);
+    ) -> Document<'a, 'doc> {
+        self.loop_variable_arguments =
+            FunctionParameterReferences::collect(&self.function_name, body);
+        let body = self.statements(arena, body);
         if self.tail_recursion_used {
-            self.tail_call_loop(body, arguments)
+            self.tail_call_loop(arena, body, arguments)
         } else {
             body
         }
     }
 
-    fn tail_call_loop(&mut self, body: Document<'a>, arguments: &'a [TypedArg]) -> Document<'a> {
-        let loop_assignments = concat(arguments.iter().flat_map(|arg| {
-            arg.get_variable_name().map(|name| {
-                let var = maybe_escape_identifier(name);
-                docvec![
-                    self.source_map_tracker(arg.location.start),
-                    "let ",
-                    var,
-                    " = loop$",
+    fn tail_call_loop(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        body: Document<'a, 'doc>,
+        arguments: &'a [TypedArg],
+    ) -> Document<'a, 'doc> {
+        let loop_assignments =
+            arena.concat(arguments.iter().enumerate().filter_map(|(index, arg)| {
+                // only introduce a loop variable if we proved earlier that we need one.
+                if !self.loop_variable_arguments.contains(&index) {
+                    return None;
+                }
+                let name = arg.get_variable_name()?;
+                Some(docvec![
+                    arena,
+                    self.source_map_tracker(arena, arg.location.start),
+                    LET_SPACE_DOCUMENT,
+                    maybe_escape_identifier(name),
+                    SPACE_EQUAL_LOOP_DOLLAR_DOCUMENT,
                     name,
-                    ";",
-                    line()
-                ]
-            })
-        }));
+                    SEMICOLON_DOCUMENT,
+                    LINE_DOCUMENT
+                ])
+            }));
+
         docvec![
-            "while (true) {",
-            docvec![line(), loop_assignments, body].nest(INDENT),
-            line(),
-            "}"
+            arena,
+            WHILE_TRUE_OPEN_PAREN_DOCUMENT,
+            docvec![arena, LINE_DOCUMENT, loop_assignments, body].nest(arena, INDENT),
+            LINE_DOCUMENT,
+            CLOSE_CURLY_DOCUMENT
         ]
     }
 
-    fn statement(&mut self, statement: &'a TypedStatement) -> Document<'a> {
+    fn statement(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        statement: &'a TypedStatement,
+    ) -> Document<'a, 'doc> {
         let expression_doc = match statement {
-            Statement::Expression(expression) => self.expression(expression),
-            Statement::Assignment(assignment) => self.assignment(assignment),
-            Statement::Use(use_) => self.expression(&use_.call),
-            Statement::Assert(assert) => self.assert(assert),
+            Statement::Expression(expression) => self.expression(arena, expression),
+            Statement::Assignment(assignment) => self.assignment(arena, assignment),
+            Statement::Use(use_) => self.expression(arena, &use_.call),
+            Statement::Assert(assert) => self.assert(arena, assert),
         };
-        self.add_statement_level(expression_doc)
+        self.add_statement_level(arena, expression_doc)
     }
 
-    fn add_statement_level(&mut self, expression: Document<'a>) -> Document<'a> {
+    fn add_statement_level(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        expression: Document<'a, 'doc>,
+    ) -> Document<'a, 'doc> {
         if self.statement_level.is_empty() {
             expression
         } else {
             let mut statements = std::mem::take(&mut self.statement_level);
             statements.push(expression);
-            join(statements, line())
+            arena.join(statements, LINE_DOCUMENT)
         }
     }
 
-    pub fn expression(&mut self, expression: &'a TypedExpr) -> Document<'a> {
-        let document = match expression {
-            TypedExpr::String { value, .. } => string(value),
+    pub fn expression(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        expression: &'a TypedExpr,
+    ) -> Document<'a, 'doc> {
+        let mut document = match expression {
+            TypedExpr::String { value, .. } => string(arena, value),
 
-            TypedExpr::Int { value, .. } => int(value),
-            TypedExpr::Float { float_value, .. } => float_from_value(float_value.value()),
+            TypedExpr::Int { value, .. } => int(arena, value),
+            TypedExpr::Float { float_value, .. } => float_from_value(arena, float_value.value()),
 
             TypedExpr::List { elements, tail, .. } => {
                 self.not_in_tail_position(Some(Ordering::Strict), |this| match tail {
-                    Some(tail) => {
-                        this.tracker.prepend_used = true;
-                        let tail = this.wrap_expression(tail);
-                        prepend(
-                            elements.iter().map(|element| this.wrap_expression(element)),
-                            tail,
-                        )
-                    }
-                    None => {
-                        this.tracker.list_used = true;
-                        list(elements.iter().map(|element| this.wrap_expression(element)))
-                    }
+                    Some(tail) => this.prepend(arena, elements.iter(), tail, |this, element| {
+                        this.wrap_expression(arena, element)
+                    }),
+                    None if elements.is_empty() => this.empty_list(),
+                    None => this.list(arena, elements.len(), elements.iter(), |this, element| {
+                        this.wrap_expression(arena, element)
+                    }),
                 })
             }
 
-            TypedExpr::Tuple { elements, .. } => self.tuple(elements),
-            TypedExpr::TupleIndex { tuple, index, .. } => self.tuple_index(tuple, *index),
+            TypedExpr::Tuple { elements, .. } => self.tuple(arena, elements),
+            TypedExpr::TupleIndex { tuple, index, .. } => self.tuple_index(arena, tuple, *index),
 
             TypedExpr::Case {
                 subjects,
                 clauses,
                 compiled_case,
                 ..
-            } => decision::case(compiled_case, clauses, subjects, self),
+            } => decision::case(arena, compiled_case, clauses, subjects, self),
 
-            TypedExpr::Call { fun, arguments, .. } => self.call(fun, arguments),
+            TypedExpr::Call { fun, arguments, .. } => self.call(arena, fun, arguments),
             TypedExpr::Fn {
                 arguments,
                 body,
                 kind,
                 ..
-            } => self.fn_(arguments, body, kind),
+            } => self.fn_(arena, arguments, body, kind),
 
-            TypedExpr::RecordAccess { record, label, .. } => self.record_access(record, label),
+            TypedExpr::RecordAccess { record, label, .. } => {
+                self.record_access(arena, record, label)
+            }
 
             TypedExpr::PositionalAccess { record, index, .. } => {
-                self.positional_access(record, *index)
+                self.positional_access(arena, record, *index)
             }
 
             TypedExpr::RecordUpdate {
@@ -350,6 +637,7 @@ impl<'module, 'a> Generator<'module, 'a> {
                 arguments,
                 ..
             } => self.record_update(
+                arena,
                 updated_record_assigned_name,
                 updated_record,
                 constructor,
@@ -358,44 +646,48 @@ impl<'module, 'a> Generator<'module, 'a> {
 
             TypedExpr::Var {
                 name, constructor, ..
-            } => self.variable(name, constructor),
+            } => self.variable(arena, name, constructor),
 
             TypedExpr::Pipeline {
                 first_value,
                 assignments,
                 finally,
                 ..
-            } => self.pipeline(first_value, assignments.as_slice(), finally),
+            } => self.pipeline(arena, first_value, assignments.as_slice(), finally),
 
-            TypedExpr::Block { statements, .. } => self.block(statements),
+            TypedExpr::Block { statements, .. } => self.block(arena, statements),
 
             TypedExpr::BinOp {
                 operator,
                 left,
                 right,
                 ..
-            } => self.bin_op(operator, left, right),
+            } => self.bin_op(arena, operator, left, right),
 
             TypedExpr::Todo {
                 message, location, ..
-            } => self.todo(message.as_ref().map(|m| &**m), location),
+            } => self.todo(arena, message.as_ref().map(|m| &**m), location),
 
             TypedExpr::Panic {
                 location, message, ..
-            } => self.panic(location, message.as_ref().map(|m| &**m)),
+            } => self.panic(arena, location, message.as_ref().map(|m| &**m)),
 
-            TypedExpr::BitArray { segments, .. } => self.bit_array(segments),
+            TypedExpr::BitArray { segments, .. } => self.bit_array(arena, segments),
 
             TypedExpr::ModuleSelect {
                 module_alias,
                 label,
                 constructor,
                 ..
-            } => self.module_select(module_alias, label, constructor),
+            } => self.module_select(arena, module_alias, label, constructor),
 
-            TypedExpr::NegateBool { value, .. } => self.negate_with("!", value),
+            TypedExpr::NegateBool { value, .. } => {
+                self.negate_with(arena, EXCLAMATION_MARK_DOCUMENT, value)
+            }
 
-            TypedExpr::NegateInt { value, .. } => self.negate_with("- ", value),
+            TypedExpr::NegateInt { value, .. } => {
+                self.negate_with(arena, MINUS_SPACE_DOCUMENT, value)
+            }
 
             TypedExpr::Echo {
                 expression,
@@ -407,135 +699,232 @@ impl<'module, 'a> Generator<'module, 'a> {
                     .as_ref()
                     .expect("echo with no expression outside of pipe");
                 let expresion_doc =
-                    self.not_in_tail_position(None, |this| this.wrap_expression(expression));
-                self.echo(expresion_doc, message.as_deref(), location)
+                    self.not_in_tail_position(None, |this| this.wrap_expression(arena, expression));
+                self.echo(arena, expresion_doc, message.as_deref(), location)
             }
 
             TypedExpr::Invalid { .. } => {
                 panic!("invalid expressions should not reach code generation")
             }
         };
+        if let Position::Statement = self.scope_position
+            && expression_requires_semicolon(expression)
+        {
+            document = document.append(arena, SEMICOLON_DOCUMENT);
+        }
         if expression.handles_own_return() {
             docvec![
-                self.source_map_tracker(expression.location().start),
+                arena,
+                self.source_map_tracker(arena, expression.location().start),
                 document
             ]
         } else {
             docvec![
-                self.source_map_tracker(expression.location().start),
-                self.wrap_return(document)
+                arena,
+                self.source_map_tracker(arena, expression.location().start),
+                self.wrap_return(arena, document)
             ]
         }
     }
 
-    fn negate_with(&mut self, with: &'static str, value: &'a TypedExpr) -> Document<'a> {
-        self.not_in_tail_position(None, |this| docvec![with, this.wrap_expression(value)])
+    /// Return the singleton empty list; all empty lists are the same underlying
+    /// reference, which makes comparison faster.
+    fn empty_list(&mut self) -> Document<'a, 'doc> {
+        self.tracker.list_empty_const_used = true;
+        DOLLAR_LIST_DOLLAR_EMPTY_DOLLAR_CONST_DOCUMENT
     }
 
-    fn bit_array(&mut self, segments: &'a [TypedExprBitArraySegment]) -> Document<'a> {
+    fn negate_with(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        with: Document<'a, 'doc>,
+        value: &'a TypedExpr,
+    ) -> Document<'a, 'doc> {
+        self.not_in_tail_position(None, |this| {
+            docvec![arena, with, this.wrap_expression(arena, value)]
+        })
+    }
+
+    fn bit_array(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        segments: &'a [TypedExprBitArraySegment],
+    ) -> Document<'a, 'doc> {
         self.tracker.bit_array_literal_used = true;
 
         // Collect all the values used in segments.
-        let segments_array = array(segments.iter().map(|segment| {
-            let value = self.not_in_tail_position(Some(Ordering::Strict), |this| {
-                this.wrap_expression(&segment.value)
-            });
+        let segments_array = array(
+            arena,
+            segments.iter().filter_map(|segment| {
+                let value = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+                    this.wrap_expression(arena, &segment.value)
+                });
 
-            let details = self.bit_array_segment_details(segment);
+                let details = self.bit_array_segment_details(arena, segment);
 
-            match details.type_ {
-                BitArraySegmentType::BitArray => {
-                    if segment.size().is_some() {
-                        self.tracker.bit_array_slice_used = true;
-                        docvec!["bitArraySlice(", value, ", 0, ", details.size, ")"]
-                    } else {
-                        value
+                let document = match details.type_ {
+                    BitArraySegmentType::BitArray => {
+                        self.bit_array_segment_document(arena, segment, value, &details)
                     }
-                }
-                BitArraySegmentType::Int => match (details.size_value, segment.value.as_ref()) {
-                    (Some(size_value), TypedExpr::Int { int_value, .. })
-                        if size_value <= SAFE_INT_SEGMENT_MAX_SIZE.into()
-                            && (&size_value % BigInt::from(8) == BigInt::ZERO) =>
-                    {
-                        let bytes = bit_array_segment_int_value_to_bytes(
-                            int_value.clone(),
-                            size_value,
-                            segment.endianness(),
-                        );
+                    BitArraySegmentType::Int => {
+                        match (details.size_value, segment.value.as_ref()) {
+                            (Some(size_value), value)
+                                if size_value <= BigInt::ZERO
+                                    && value.is_pure_value_constructor() =>
+                            {
+                                return None;
+                            }
 
-                        u8_slice(&bytes)
+                            (Some(size_value), TypedExpr::Int { int_value, .. })
+                                if size_value <= SAFE_INT_SEGMENT_MAX_SIZE.into()
+                                    && (&size_value % BigInt::from(8) == BigInt::ZERO) =>
+                            {
+                                let bytes = bit_array_segment_int_value_to_bytes(
+                                    int_value.clone(),
+                                    size_value,
+                                    segment.endianness(),
+                                );
+
+                                u8_slice(arena, &bytes)
+                            }
+
+                            (Some(size_value), _) if size_value == 8.into() => value,
+
+                            _ => {
+                                self.tracker.sized_integer_segment_used = true;
+                                let size = details.size;
+                                let is_big = bool(segment.endianness().is_big());
+                                docvec![
+                                    arena,
+                                    SIZED_INT_OPEN_PAREN_DOCUMENT,
+                                    value,
+                                    COMMA_SPACE_DOCUMENT,
+                                    size,
+                                    COMMA_SPACE_DOCUMENT,
+                                    is_big,
+                                    CLOSE_PAREN_DOCUMENT
+                                ]
+                            }
+                        }
                     }
-
-                    (Some(size_value), _) if size_value == 8.into() => value,
-
-                    (Some(size_value), _) if size_value <= 0.into() => nil(),
-
-                    _ => {
-                        self.tracker.sized_integer_segment_used = true;
+                    BitArraySegmentType::Float => {
+                        self.tracker.float_bit_array_segment_used = true;
                         let size = details.size;
-                        let is_big = bool(segment.endianness().is_big());
-                        docvec!["sizedInt(", value, ", ", size, ", ", is_big, ")"]
+                        let is_big = bool(details.endianness.is_big());
+                        docvec![
+                            arena,
+                            SIZED_FLOAT_OPEN_PAREN_DOCUMENT,
+                            value,
+                            COMMA_SPACE_DOCUMENT,
+                            size,
+                            COMMA_SPACE_DOCUMENT,
+                            is_big,
+                            CLOSE_PAREN_DOCUMENT
+                        ]
                     }
-                },
-                BitArraySegmentType::Float => {
-                    self.tracker.float_bit_array_segment_used = true;
-                    let size = details.size;
-                    let is_big = bool(details.endianness.is_big());
-                    docvec!["sizedFloat(", value, ", ", size, ", ", is_big, ")"]
-                }
-                BitArraySegmentType::String(StringEncoding::Utf8) => {
-                    self.tracker.string_bit_array_segment_used = true;
-                    docvec!["stringBits(", value, ")"]
-                }
-                BitArraySegmentType::String(StringEncoding::Utf16) => {
-                    self.tracker.string_utf16_bit_array_segment_used = true;
-                    let is_big = bool(details.endianness.is_big());
-                    docvec!["stringToUtf16(", value, ", ", is_big, ")"]
-                }
-                BitArraySegmentType::String(StringEncoding::Utf32) => {
-                    self.tracker.string_utf32_bit_array_segment_used = true;
-                    let is_big = bool(details.endianness.is_big());
-                    docvec!["stringToUtf32(", value, ", ", is_big, ")"]
-                }
-                BitArraySegmentType::UtfCodepoint(StringEncoding::Utf8) => {
-                    self.tracker.codepoint_bit_array_segment_used = true;
-                    docvec!["codepointBits(", value, ")"]
-                }
-                BitArraySegmentType::UtfCodepoint(StringEncoding::Utf16) => {
-                    self.tracker.codepoint_utf16_bit_array_segment_used = true;
-                    let is_big = bool(details.endianness.is_big());
-                    docvec!["codepointToUtf16(", value, ", ", is_big, ")"]
-                }
-                BitArraySegmentType::UtfCodepoint(StringEncoding::Utf32) => {
-                    self.tracker.codepoint_utf32_bit_array_segment_used = true;
-                    let is_big = bool(details.endianness.is_big());
-                    docvec!["codepointToUtf32(", value, ", ", is_big, ")"]
-                }
-            }
-        }));
+                    BitArraySegmentType::String(StringEncoding::Utf8) => {
+                        self.tracker.string_bit_array_segment_used = true;
+                        docvec![
+                            arena,
+                            STRING_BITS_OPEN_PAREN_DOCUMENT,
+                            value,
+                            CLOSE_PAREN_DOCUMENT
+                        ]
+                    }
+                    BitArraySegmentType::String(StringEncoding::Utf16) => {
+                        self.tracker.string_utf16_bit_array_segment_used = true;
+                        let is_big = bool(details.endianness.is_big());
+                        docvec![
+                            arena,
+                            STRING_TO_UTF16_OPEN_PAREN_DOCUMENT,
+                            value,
+                            COMMA_SPACE_DOCUMENT,
+                            is_big,
+                            CLOSE_PAREN_DOCUMENT
+                        ]
+                    }
+                    BitArraySegmentType::String(StringEncoding::Utf32) => {
+                        self.tracker.string_utf32_bit_array_segment_used = true;
+                        let is_big = bool(details.endianness.is_big());
+                        docvec![
+                            arena,
+                            STRING_TO_UTF32_OPEN_PAREN_DOCUMENT,
+                            value,
+                            COMMA_SPACE_DOCUMENT,
+                            is_big,
+                            CLOSE_PAREN_DOCUMENT
+                        ]
+                    }
+                    BitArraySegmentType::UtfCodepoint(StringEncoding::Utf8) => {
+                        self.tracker.codepoint_bit_array_segment_used = true;
+                        docvec![
+                            arena,
+                            CODEPOINT_BITS_OPEN_PAREN_DOCUMENT,
+                            value,
+                            CLOSE_PAREN_DOCUMENT
+                        ]
+                    }
+                    BitArraySegmentType::UtfCodepoint(StringEncoding::Utf16) => {
+                        self.tracker.codepoint_utf16_bit_array_segment_used = true;
+                        let is_big = bool(details.endianness.is_big());
+                        docvec![
+                            arena,
+                            CODEPOINT_TO_UTF16_OPEN_PAREN_DOCUMENT,
+                            value,
+                            COMMA_SPACE_DOCUMENT,
+                            is_big,
+                            CLOSE_PAREN_DOCUMENT
+                        ]
+                    }
+                    BitArraySegmentType::UtfCodepoint(StringEncoding::Utf32) => {
+                        self.tracker.codepoint_utf32_bit_array_segment_used = true;
+                        let is_big = bool(details.endianness.is_big());
+                        docvec![
+                            arena,
+                            CODEPOINT_TO_UTF32_OPEN_PAREN_DOCUMENT,
+                            value,
+                            COMMA_SPACE_DOCUMENT,
+                            is_big,
+                            CLOSE_PAREN_DOCUMENT
+                        ]
+                    }
+                };
 
-        docvec!["toBitArray(", segments_array, ")"]
+                Some(document)
+            }),
+        );
+
+        docvec![
+            arena,
+            TO_BIT_ARRAY_OPEN_PAREN_DOCUMENT,
+            segments_array,
+            CLOSE_PAREN_DOCUMENT
+        ]
     }
 
     fn bit_array_segment_details(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         segment: &'a TypedExprBitArraySegment,
-    ) -> BitArraySegmentDetails<'a> {
+    ) -> BitArraySegmentDetails<'a, 'doc> {
         let size = segment.size();
         let unit = segment.unit();
         let (size_value, size) = match size {
             Some(TypedExpr::Int { int_value, .. }) => {
                 let size_value = int_value * unit;
-                let size = eco_format!("{}", size_value).to_doc();
+                let size = eco_format!("{size_value}").to_doc(arena);
                 (Some(size_value), size)
             }
             Some(size) => {
                 let mut size = self.not_in_tail_position(Some(Ordering::Strict), |this| {
-                    this.wrap_expression(size)
+                    this.wrap_expression(arena, size)
                 });
 
                 if unit != 1 {
-                    size = size.group().append(" * ".to_doc().append(unit.to_doc()));
+                    size = size.group(arena).append(
+                        arena,
+                        SPACE_TIMES_SPACE_DOCUMENT.append(arena, unit.to_doc(arena)),
+                    );
                 }
 
                 (None, size)
@@ -543,7 +932,7 @@ impl<'module, 'a> Generator<'module, 'a> {
 
             None => {
                 let size_value: usize = if segment.type_.is_int() { 8 } else { 64 };
-                (Some(BigInt::from(size_value)), docvec![size_value])
+                (Some(BigInt::from(size_value)), size_value.to_doc(arena))
             }
         };
 
@@ -557,11 +946,21 @@ impl<'module, 'a> Generator<'module, 'a> {
         }
     }
 
-    pub fn wrap_return(&mut self, document: Document<'a>) -> Document<'a> {
+    pub fn wrap_return(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        document: Document<'a, 'doc>,
+    ) -> Document<'a, 'doc> {
         match &self.scope_position {
-            Position::Tail => docvec!["return ", document, ";"],
+            Position::Tail => docvec![arena, RETURN_SPACE_DOCUMENT, document, SEMICOLON_DOCUMENT],
             Position::Expression(_) | Position::Statement => document,
-            Position::Assign(name) => docvec![name.clone(), " = ", document, ";"],
+            Position::Assign(name) => docvec![
+                arena,
+                name.clone(),
+                SPACE_EQUAL_SPACE_DOCUMENT,
+                document,
+                SEMICOLON_DOCUMENT
+            ],
         }
     }
 
@@ -593,9 +992,13 @@ impl<'module, 'a> Generator<'module, 'a> {
     }
 
     /// Use the `_block` variable if the expression is JS statement.
-    pub fn wrap_expression(&mut self, expression: &'a TypedExpr) -> Document<'a> {
+    pub fn wrap_expression(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        expression: &'a TypedExpr,
+    ) -> Document<'a, 'doc> {
         match (expression, &self.scope_position) {
-            (_, Position::Tail | Position::Assign(_)) => self.expression(expression),
+            (_, Position::Tail | Position::Assign(_)) => self.expression(arena, expression),
             (
                 TypedExpr::Panic { .. }
                 | TypedExpr::Todo { .. }
@@ -607,7 +1010,7 @@ impl<'module, 'a> Generator<'module, 'a> {
                     ..
                 },
                 Position::Expression(Ordering::Loose),
-            ) => self.wrap_block(|this| this.expression(expression)),
+            ) => self.wrap_block(arena, |this| this.expression(arena, expression)),
             (
                 TypedExpr::Panic { .. }
                 | TypedExpr::Todo { .. }
@@ -619,17 +1022,23 @@ impl<'module, 'a> Generator<'module, 'a> {
                     ..
                 },
                 Position::Expression(Ordering::Strict),
-            ) => self.immediately_invoked_function_expression(expression, |this, expr| {
-                this.expression(expr)
-            }),
-            _ => self.expression(expression),
+            ) => self.immediately_invoked_function_expression(
+                arena,
+                expression,
+                |this, expression| this.expression(arena, expression),
+            ),
+            _ => self.expression(arena, expression),
         }
     }
 
     /// Wrap an expression using the `_block` variable if required due to being
     /// a JS statement, or in parens if required due to being an operator or
     /// a function literal.
-    pub fn child_expression(&mut self, expression: &'a TypedExpr) -> Document<'a> {
+    pub fn child_expression(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        expression: &'a TypedExpr,
+    ) -> Document<'a, 'doc> {
         match expression {
             TypedExpr::BinOp { operator, .. } if operator.is_operator_to_wrap() => {}
             TypedExpr::Fn { .. } => {}
@@ -656,50 +1065,57 @@ impl<'module, 'a> Generator<'module, 'a> {
             | TypedExpr::RecordUpdate { .. }
             | TypedExpr::NegateBool { .. }
             | TypedExpr::NegateInt { .. }
-            | TypedExpr::Invalid { .. } => return self.wrap_expression(expression),
+            | TypedExpr::Invalid { .. } => return self.wrap_expression(arena, expression),
         }
 
-        let document = self.expression(expression);
+        let document = self.expression(arena, expression);
         match &self.scope_position {
             // Here the document is a return statement: `return <expr>;`
             // or an assignment: `_block = <expr>;`
             Position::Tail | Position::Assign(_) | Position::Statement => document,
-            Position::Expression(_) => docvec!["(", document, ")"],
+            Position::Expression(_) => {
+                docvec![arena, OPEN_PAREN_DOCUMENT, document, CLOSE_PAREN_DOCUMENT]
+            }
         }
     }
 
     /// Wrap an expression in an immediately invoked function expression
     fn immediately_invoked_function_expression<T, ToDoc>(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         statements: &'a T,
         to_doc: ToDoc,
-    ) -> Document<'a>
+    ) -> Document<'a, 'doc>
     where
-        ToDoc: FnOnce(&mut Self, &'a T) -> Document<'a>,
+        ToDoc: FnOnce(&mut Self, &'a T) -> Document<'a, 'doc>,
     {
         // Save initial state
         let scope_position = std::mem::replace(&mut self.scope_position, Position::Tail);
         let statement_level = std::mem::take(&mut self.statement_level);
 
         // Set state for in this iife
-        let current_scope_vars = self.current_scope_vars.clone();
+        let current_scope = self.current_scope.clone();
 
         // Generate the expression
         let result = to_doc(self, statements);
-        let doc = self.add_statement_level(result);
-        let doc = immediately_invoked_function_expression_document(doc);
+        let doc = self.add_statement_level(arena, result);
+        let doc = immediately_invoked_function_expression_document(arena, doc);
 
         // Reset
-        self.current_scope_vars = current_scope_vars;
+        self.current_scope = current_scope;
         self.scope_position = scope_position;
         self.statement_level = statement_level;
 
-        self.wrap_return(doc)
+        self.wrap_return(arena, doc)
     }
 
-    fn wrap_block<CompileFn>(&mut self, compile: CompileFn) -> Document<'a>
+    fn wrap_block<CompileFn>(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        compile: CompileFn,
+    ) -> Document<'a, 'doc>
     where
-        CompileFn: Fn(&mut Self) -> Document<'a>,
+        CompileFn: Fn(&mut Self) -> Document<'a, 'doc>,
     {
         let block_variable = self.next_local_var(&BLOCK_VARIABLE.into());
 
@@ -720,32 +1136,45 @@ impl<'module, 'a> Generator<'module, 'a> {
         self.scope_position = scope_position;
         self.function_position = function_position;
 
-        self.statement_level
-            .push(docvec!["let ", block_variable.clone(), ";"]);
+        self.statement_level.push(docvec![
+            arena,
+            LET_SPACE_DOCUMENT,
+            block_variable.clone(),
+            SEMICOLON_DOCUMENT
+        ]);
         self.statement_level.push(statement_doc);
 
-        self.wrap_return(block_variable.to_doc())
+        self.wrap_return(arena, block_variable.to_doc(arena))
     }
 
-    fn variable(&mut self, name: &'a EcoString, constructor: &'a ValueConstructor) -> Document<'a> {
+    fn variable(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        name: &'a EcoString,
+        constructor: &'a ValueConstructor,
+    ) -> Document<'a, 'doc> {
         match &constructor.variant {
-            ValueConstructorVariant::Record { arity, .. } => {
+            ValueConstructorVariant::Record {
+                arity,
+                name: variant_name,
+                ..
+            } => {
                 let type_ = constructor.type_.clone();
-                let tracker = &mut self.tracker;
-                record_constructor(type_, None, name, *arity, tracker)
+                self.record_constructor(arena, type_, None, variant_name, name, *arity)
             }
             ValueConstructorVariant::ModuleFn { .. }
             | ValueConstructorVariant::ModuleConstant { .. }
-            | ValueConstructorVariant::LocalVariable { .. } => self.local_var(name).to_doc(),
+            | ValueConstructorVariant::LocalVariable { .. } => self.local_var(name).to_doc(arena),
         }
     }
 
     fn pipeline(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         first_value: &'a TypedPipelineAssignment,
         assignments: &'a [(TypedPipelineAssignment, PipelineAssignmentKind)],
         finally: &'a TypedExpr,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         let count = assignments.len();
         let mut documents = Vec::with_capacity((count + 2) * 2);
 
@@ -767,24 +1196,25 @@ impl<'module, 'a> Generator<'module, 'a> {
                     let var = latest_local_var
                         .as_ref()
                         .expect("echo with no previous step in a pipe");
-                    this.echo(var.to_doc(), message.as_deref(), location)
+                    this.echo(arena, var.to_doc(arena), message.as_deref(), location)
                 }));
-                documents.push(";".to_doc());
+                documents.push(SEMICOLON_DOCUMENT);
             } else {
                 // Otherwise we assign the intermediate pipe value to a variable.
                 let assignment_document =
                     self.not_in_tail_position(Some(Ordering::Strict), |this| {
                         this.simple_variable_assignment(
+                            arena,
                             &assignment.name,
                             &assignment.value,
                             assignment.location,
                         )
                     });
-                documents.push(self.add_statement_level(assignment_document));
+                documents.push(self.add_statement_level(arena, assignment_document));
                 latest_local_var = Some(self.local_var(&assignment.name));
             }
 
-            documents.push(line());
+            documents.push(LINE_DOCUMENT);
         }
 
         if let TypedExpr::Echo {
@@ -795,57 +1225,52 @@ impl<'module, 'a> Generator<'module, 'a> {
         } = finally
         {
             let var = latest_local_var.expect("echo with no previous step in a pipe");
-            documents.push(self.echo(var.to_doc(), message.as_deref(), location));
+            documents.push(self.echo(arena, var.to_doc(arena), message.as_deref(), location));
             match &self.scope_position {
-                Position::Statement => documents.push(";".to_doc()),
+                Position::Statement => documents.push(SEMICOLON_DOCUMENT),
                 Position::Expression(_) | Position::Tail | Position::Assign(_) => {}
             }
         } else {
-            let finally_doc = self.expression(finally);
-            documents.push(self.add_statement_level(finally_doc));
-
-            // Add a semicolon if needed, to ensure the pipeline is properly
-            // delimited
-            match &self.scope_position {
-                Position::Statement if expression_requires_semicolon(finally) => {
-                    documents.push(";".to_doc())
-                }
-                Position::Statement
-                | Position::Expression(_)
-                | Position::Tail
-                | Position::Assign(_) => {}
-            }
+            let finally_doc = self.expression(arena, finally);
+            documents.push(self.add_statement_level(arena, finally_doc));
         }
 
-        documents.to_doc().force_break()
+        arena.concat(documents).force_break(arena)
     }
 
     pub(crate) fn expression_flattening_blocks(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         expression: &'a TypedExpr,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         if let TypedExpr::Block { statements, .. } = expression {
-            self.statements(statements)
+            self.statements(arena, statements)
         } else {
-            self.expression(expression)
+            self.expression(arena, expression)
         }
     }
 
-    fn block(&mut self, statements: &'a Vec1<TypedStatement>) -> Document<'a> {
+    fn block(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        statements: &'a Vec1<TypedStatement>,
+    ) -> Document<'a, 'doc> {
         if statements.len() == 1 {
             match statements.first() {
-                Statement::Expression(expression) => return self.child_expression(expression),
+                Statement::Expression(expression) => {
+                    return self.child_expression(arena, expression);
+                }
 
                 Statement::Assignment(assignment) => match &assignment.kind {
                     AssignmentKind::Let | AssignmentKind::Generated => {
-                        return self.child_expression(&assignment.value);
+                        return self.child_expression(arena, &assignment.value);
                     }
                     // We can't just return the right-hand side of a `let assert`
                     // assignment; we still need to check that the pattern matches.
                     AssignmentKind::Assert { .. } => {}
                 },
 
-                Statement::Use(use_) => return self.child_expression(&use_.call),
+                Statement::Use(use_) => return self.child_expression(arena, &use_.call),
 
                 // Similar to `let assert`, we can't immediately return the value
                 // that is asserted; we have to actually perform the assertion.
@@ -854,32 +1279,47 @@ impl<'module, 'a> Generator<'module, 'a> {
         }
         match &self.scope_position {
             Position::Tail | Position::Assign(_) | Position::Statement => {
-                self.block_document(statements)
+                self.block_document(arena, statements)
             }
-            Position::Expression(Ordering::Strict) => self
-                .immediately_invoked_function_expression(statements, |this, statements| {
-                    this.statements(statements)
-                }),
-            Position::Expression(Ordering::Loose) => self.wrap_block(|this| {
+            Position::Expression(Ordering::Strict) => self.immediately_invoked_function_expression(
+                arena,
+                statements,
+                |this, statements| this.statements(arena, statements),
+            ),
+            Position::Expression(Ordering::Loose) => self.wrap_block(arena, |this| {
                 // Save previous scope
-                let current_scope_vars = this.current_scope_vars.clone();
+                let current_scope = this.current_scope.clone();
 
-                let document = this.block_document(statements);
+                let document = this.block_document(arena, statements);
 
                 // Restore previous state
-                this.current_scope_vars = current_scope_vars;
+                this.current_scope = current_scope;
 
                 document
             }),
         }
     }
 
-    fn block_document(&mut self, statements: &'a Vec1<TypedStatement>) -> Document<'a> {
-        let statements = self.statements(statements);
-        docvec!["{", docvec![line(), statements].nest(INDENT), line(), "}"]
+    fn block_document(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        statements: &'a Vec1<TypedStatement>,
+    ) -> Document<'a, 'doc> {
+        let statements = self.statements(arena, statements);
+        docvec![
+            arena,
+            OPEN_CURLY_DOCUMENT,
+            docvec![arena, LINE_DOCUMENT, statements].nest(arena, INDENT),
+            LINE_DOCUMENT,
+            CLOSE_CURLY_DOCUMENT
+        ]
     }
 
-    fn statements(&mut self, statements: &'a [TypedStatement]) -> Document<'a> {
+    fn statements(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        statements: &'a [TypedStatement],
+    ) -> Document<'a, 'doc> {
         // If there are any statements that need to be printed at statement level, that's
         // for an outer scope so we don't want to print them inside this one.
         let statement_level = std::mem::take(&mut self.statement_level);
@@ -892,17 +1332,14 @@ impl<'module, 'a> Generator<'module, 'a> {
                 let scope_position =
                     std::mem::replace(&mut self.scope_position, Position::Statement);
 
-                documents.push(self.statement(statement));
+                documents.push(self.statement(arena, statement));
 
                 self.function_position = function_position;
                 self.scope_position = scope_position;
 
-                if requires_semicolon(statement) {
-                    documents.push(";".to_doc());
-                }
-                documents.push(line());
+                documents.push(LINE_DOCUMENT);
             } else {
-                documents.push(self.statement(statement));
+                documents.push(self.statement(arena, statement));
             }
 
             // If we've generated code for a statement that always throws, we
@@ -914,47 +1351,62 @@ impl<'module, 'a> Generator<'module, 'a> {
         }
         self.statement_level = statement_level;
         if count == 1 {
-            documents.to_doc()
+            arena.concat(documents)
         } else {
-            documents.to_doc().force_break()
+            arena.concat(documents).force_break(arena)
         }
     }
 
     fn simple_variable_assignment(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         name: &'a EcoString,
         value: &'a TypedExpr,
         location: SrcSpan,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         // Subject must be rendered before the variable for variable numbering
-        let subject =
-            self.not_in_tail_position(Some(Ordering::Loose), |this| this.wrap_expression(value));
+        let subject = self.not_in_tail_position(Some(Ordering::Loose), |this| {
+            this.wrap_expression(arena, value)
+        });
         let js_name = self.next_local_var(name);
         let assignment = docvec![
-            self.source_map_tracker(location.start),
-            "let ",
+            arena,
+            self.source_map_tracker(arena, location.start),
+            LET_SPACE_DOCUMENT,
             js_name.clone(),
-            " = ",
+            SPACE_EQUAL_SPACE_DOCUMENT,
             subject,
-            ";"
+            SEMICOLON_DOCUMENT
         ];
         let assignment = match &self.scope_position {
             Position::Expression(_) | Position::Statement => assignment,
-            Position::Tail => docvec![assignment, line(), "return ", js_name, ";"],
-            Position::Assign(block_variable) => docvec![
+            Position::Tail => docvec![
+                arena,
                 assignment,
-                line(),
-                block_variable.clone(),
-                " = ",
+                LINE_DOCUMENT,
+                RETURN_SPACE_DOCUMENT,
                 js_name,
-                ";"
+                SEMICOLON_DOCUMENT
+            ],
+            Position::Assign(block_variable) => docvec![
+                arena,
+                assignment,
+                LINE_DOCUMENT,
+                block_variable.clone(),
+                SPACE_EQUAL_SPACE_DOCUMENT,
+                js_name,
+                SEMICOLON_DOCUMENT
             ],
         };
 
-        assignment.force_break()
+        assignment.force_break(arena)
     }
 
-    fn assignment(&mut self, assignment: &'a TypedAssignment) -> Document<'a> {
+    fn assignment(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        assignment: &'a TypedAssignment,
+    ) -> Document<'a, 'doc> {
         let TypedAssignment {
             pattern,
             kind,
@@ -968,16 +1420,21 @@ impl<'module, 'a> Generator<'module, 'a> {
         // generate just a simple assignment instead of using the decision tree
         // for the code generation step.
         if let TypedPattern::Variable { name, .. } = pattern {
-            return self.simple_variable_assignment(name, value, *location);
+            return self.simple_variable_assignment(arena, name, value, *location);
         }
 
         docvec![
-            self.source_map_tracker(location.start),
-            decision::let_(compiled_case, value, kind, self, pattern)
+            arena,
+            self.source_map_tracker(arena, location.start),
+            decision::let_(arena, compiled_case, value, kind, self, pattern)
         ]
     }
 
-    fn assert(&mut self, assert: &'a TypedAssert) -> Document<'a> {
+    fn assert(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        assert: &'a TypedAssert,
+    ) -> Document<'a, 'doc> {
         let TypedAssert {
             location,
             value,
@@ -985,55 +1442,65 @@ impl<'module, 'a> Generator<'module, 'a> {
         } = assert;
 
         let message = match message {
-            Some(message) => {
-                self.not_in_tail_position(Some(Ordering::Strict), |this| this.expression(message))
-            }
-            None => string("Assertion failed."),
+            Some(message) => self.not_in_tail_position(Some(Ordering::Strict), |this| {
+                this.expression(arena, message)
+            }),
+            None => string(arena, "Assertion failed."),
         };
 
         let check = self.not_in_tail_position(Some(Ordering::Loose), |this| {
-            this.assert_check(value, &message, *location)
+            this.assert_check(arena, value, &message, *location)
         });
 
         match &self.scope_position {
             Position::Expression(_) | Position::Statement => check,
             Position::Tail | Position::Assign(_) => {
-                docvec![check, line(), self.wrap_return("undefined".to_doc())]
+                docvec![
+                    arena,
+                    check,
+                    LINE_DOCUMENT,
+                    self.wrap_return(arena, UNDEFINED_DOCUMENT)
+                ]
             }
         }
     }
 
     fn assert_check(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         subject: &'a TypedExpr,
-        message: &Document<'a>,
+        message: &Document<'a, 'doc>,
         location: SrcSpan,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         let (subject_document, mut fields) = match subject {
             TypedExpr::Call { fun, arguments, .. } => {
                 let argument_variables = arguments
                     .iter()
                     .map(|element| {
                         self.not_in_tail_position(Some(Ordering::Strict), |this| {
-                            this.assign_to_variable(&element.value)
+                            this.assign_to_variable(arena, &element.value)
                         })
                     })
                     .collect_vec();
                 (
-                    self.call_with_doc_arguments(fun, argument_variables.clone()),
+                    self.call_with_doc_arguments(arena, fun, argument_variables.clone()),
                     vec![
-                        ("kind", string("function_call")),
+                        ("kind", string(arena, "function_call")),
                         (
                             "arguments",
-                            array(argument_variables.into_iter().zip(arguments).map(
-                                |(variable, argument)| {
-                                    self.asserted_expression(
-                                        AssertExpression::from_expression(&argument.value),
-                                        Some(variable),
-                                        argument.location(),
-                                    )
-                                },
-                            )),
+                            array(
+                                arena,
+                                argument_variables.into_iter().zip(arguments).map(
+                                    |(variable, argument)| {
+                                        self.asserted_expression(
+                                            arena,
+                                            AssertExpression::from_expression(&argument.value),
+                                            Some(variable),
+                                            argument.location(),
+                                        )
+                                    },
+                                ),
+                            ),
                         ),
                     ],
                 )
@@ -1046,8 +1513,8 @@ impl<'module, 'a> Generator<'module, 'a> {
                 ..
             } => {
                 match operator {
-                    BinOp::And => return self.assert_and(left, right, message, location),
-                    BinOp::Or => return self.assert_or(left, right, message, location),
+                    BinOp::And => return self.assert_and(arena, left, right, message, location),
+                    BinOp::Or => return self.assert_or(arena, left, right, message, location),
                     BinOp::Eq
                     | BinOp::NotEq
                     | BinOp::LtInt
@@ -1071,26 +1538,28 @@ impl<'module, 'a> Generator<'module, 'a> {
                 }
 
                 let left_document = self.not_in_tail_position(Some(Ordering::Loose), |this| {
-                    this.assign_to_variable(left)
+                    this.assign_to_variable(arena, left)
                 });
                 let right_document = self.not_in_tail_position(Some(Ordering::Loose), |this| {
-                    this.assign_to_variable(right)
+                    this.assign_to_variable(arena, right)
                 });
 
                 (
                     self.bin_op_with_doc_operands(
+                        arena,
                         *operator,
-                        left_document.clone(),
-                        right_document.clone(),
+                        left_document,
+                        right_document,
                         &left.type_(),
                     )
-                    .surround("(", ")"),
+                    .surround(arena, OPEN_PAREN_DOCUMENT, CLOSE_PAREN_DOCUMENT),
                     vec![
-                        ("kind", string("binary_operator")),
-                        ("operator", string(operator.name())),
+                        ("kind", string(arena, "binary_operator")),
+                        ("operator", string(arena, operator.name())),
                         (
                             "left",
                             self.asserted_expression(
+                                arena,
                                 AssertExpression::from_expression(left),
                                 Some(left_document),
                                 left.location(),
@@ -1099,6 +1568,7 @@ impl<'module, 'a> Generator<'module, 'a> {
                         (
                             "right",
                             self.asserted_expression(
+                                arena,
                                 AssertExpression::from_expression(right),
                                 Some(right_document),
                                 right.location(),
@@ -1130,14 +1600,15 @@ impl<'module, 'a> Generator<'module, 'a> {
             | TypedExpr::NegateBool { .. }
             | TypedExpr::NegateInt { .. }
             | TypedExpr::Invalid { .. } => (
-                self.wrap_expression(subject),
+                self.wrap_expression(arena, subject),
                 vec![
-                    ("kind", string("expression")),
+                    ("kind", string(arena, "expression")),
                     (
                         "expression",
                         self.asserted_expression(
+                            arena,
                             AssertExpression::from_expression(subject),
-                            Some("false".to_doc()),
+                            Some(FALSE_LOWERCASE_DOCUMENT),
                             subject.location(),
                         ),
                     ),
@@ -1145,28 +1616,34 @@ impl<'module, 'a> Generator<'module, 'a> {
             ),
         };
 
-        fields.push(("start", location.start.to_doc()));
-        fields.push(("end", subject.location().end.to_doc()));
-        fields.push(("expression_start", subject.location().start.to_doc()));
+        fields.push(("start", location.start.to_doc(arena)));
+        fields.push(("end", subject.location().end.to_doc(arena)));
+        fields.push(("expression_start", subject.location().start.to_doc(arena)));
 
         docvec![
-            self.source_map_tracker(location.start),
-            "if (",
-            docvec!["!", subject_document].nest(INDENT),
-            break_("", ""),
-            ") {",
+            arena,
+            self.source_map_tracker(arena, location.start),
+            IF_SPACE_OPEN_PAREN_DOCUMENT,
+            docvec![arena, EXCLAMATION_MARK_DOCUMENT, subject_document].nest(arena, INDENT),
+            EMPTY_BREAK_DOCUMENT,
+            CLOSE_PAREN_SPACE_OPEN_CURLY_DOCUMENT,
             docvec![
-                line(),
-                self.throw_error("assert", message, location, fields),
+                arena,
+                LINE_DOCUMENT,
+                self.throw_error(arena, "assert", message, location, fields),
             ]
-            .nest(INDENT),
-            line(),
-            "}",
+            .nest(arena, INDENT),
+            LINE_DOCUMENT,
+            CLOSE_CURLY_DOCUMENT,
         ]
-        .group()
+        .group(arena)
     }
 
-    fn negate_bool_expression(&mut self, value: &'a TypedExpr) -> Document<'a> {
+    fn negate_bool_expression(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        value: &'a TypedExpr,
+    ) -> Document<'a, 'doc> {
         match value {
             TypedExpr::BinOp {
                 operator,
@@ -1174,14 +1651,14 @@ impl<'module, 'a> Generator<'module, 'a> {
                 right,
                 ..
             } => match operator {
-                BinOp::And => self.print_bin_op(left, right, "||"),
-                BinOp::Or => self.print_bin_op(left, right, "&&"),
-                BinOp::Eq => self.equal(left, right, false),
-                BinOp::NotEq => self.equal(left, right, true),
-                BinOp::LtInt | BinOp::LtFloat => self.print_bin_op(left, right, ">="),
-                BinOp::LtEqInt | BinOp::LtEqFloat => self.print_bin_op(left, right, ">"),
-                BinOp::GtInt | BinOp::GtFloat => self.print_bin_op(left, right, "<="),
-                BinOp::GtEqInt | BinOp::GtEqFloat => self.print_bin_op(left, right, "<"),
+                BinOp::And => self.print_bin_op(arena, left, right, "||"),
+                BinOp::Or => self.print_bin_op(arena, left, right, "&&"),
+                BinOp::Eq => self.equal(arena, left, right, false),
+                BinOp::NotEq => self.equal(arena, left, right, true),
+                BinOp::LtInt | BinOp::LtFloat => self.print_bin_op(arena, left, right, ">="),
+                BinOp::LtEqInt | BinOp::LtEqFloat => self.print_bin_op(arena, left, right, ">"),
+                BinOp::GtInt | BinOp::GtFloat => self.print_bin_op(arena, left, right, "<="),
+                BinOp::GtEqInt | BinOp::GtEqFloat => self.print_bin_op(arena, left, right, "<"),
                 BinOp::AddInt
                 | BinOp::AddFloat
                 | BinOp::SubInt
@@ -1193,7 +1670,7 @@ impl<'module, 'a> Generator<'module, 'a> {
                 | BinOp::RemainderInt
                 | BinOp::Concatenate => unreachable!("type checking should make this impossible"),
             },
-            TypedExpr::NegateBool { value, .. } => self.wrap_expression(value),
+            TypedExpr::NegateBool { value, .. } => self.wrap_expression(arena, value),
             TypedExpr::Int { .. }
             | TypedExpr::Float { .. }
             | TypedExpr::String { .. }
@@ -1215,7 +1692,11 @@ impl<'module, 'a> Generator<'module, 'a> {
             | TypedExpr::BitArray { .. }
             | TypedExpr::RecordUpdate { .. }
             | TypedExpr::NegateInt { .. }
-            | TypedExpr::Invalid { .. } => docvec!["!", self.wrap_expression(value)],
+            | TypedExpr::Invalid { .. } => docvec![
+                arena,
+                EXCLAMATION_MARK_DOCUMENT,
+                self.wrap_expression(arena, value)
+            ],
         }
     }
 
@@ -1247,82 +1728,114 @@ impl<'module, 'a> Generator<'module, 'a> {
     ///
     fn assert_and(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         left: &'a TypedExpr,
         right: &'a TypedExpr,
-        message: &Document<'a>,
+        message: &Document<'a, 'doc>,
         location: SrcSpan,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         let left_kind = AssertExpression::from_expression(left);
         let right_kind = AssertExpression::from_expression(right);
 
         let fields_if_short_circuiting = vec![
-            ("kind", string("binary_operator")),
-            ("operator", string("&&")),
+            ("kind", string(arena, "binary_operator")),
+            ("operator", string(arena, "&&")),
             (
                 "left",
-                self.asserted_expression(left_kind, Some("false".to_doc()), left.location()),
+                self.asserted_expression(
+                    arena,
+                    left_kind,
+                    Some(FALSE_LOWERCASE_DOCUMENT),
+                    left.location(),
+                ),
             ),
             (
                 "right",
-                self.asserted_expression(AssertExpression::Unevaluated, None, right.location()),
+                self.asserted_expression(
+                    arena,
+                    AssertExpression::Unevaluated,
+                    None,
+                    right.location(),
+                ),
             ),
-            ("start", location.start.to_doc()),
-            ("end", right.location().end.to_doc()),
-            ("expression_start", left.location().start.to_doc()),
+            ("start", location.start.to_doc(arena)),
+            ("end", right.location().end.to_doc(arena)),
+            ("expression_start", left.location().start.to_doc(arena)),
         ];
 
         let fields = vec![
-            ("kind", string("binary_operator")),
-            ("operator", string("&&")),
+            ("kind", string(arena, "binary_operator")),
+            ("operator", string(arena, "&&")),
             (
                 "left",
-                self.asserted_expression(left_kind, Some("true".to_doc()), left.location()),
+                self.asserted_expression(
+                    arena,
+                    left_kind,
+                    Some(TRUE_LOWERCASE_DOCUMENT),
+                    left.location(),
+                ),
             ),
             (
                 "right",
-                self.asserted_expression(right_kind, Some("false".to_doc()), right.location()),
+                self.asserted_expression(
+                    arena,
+                    right_kind,
+                    Some(FALSE_LOWERCASE_DOCUMENT),
+                    right.location(),
+                ),
             ),
-            ("start", location.start.to_doc()),
-            ("end", right.location().end.to_doc()),
-            ("expression_start", left.location().start.to_doc()),
+            ("start", location.start.to_doc(arena)),
+            ("end", right.location().end.to_doc(arena)),
+            ("expression_start", left.location().start.to_doc(arena)),
         ];
 
-        let left_value =
-            self.not_in_tail_position(Some(Ordering::Loose), |this| this.wrap_expression(left));
+        let left_value = self.not_in_tail_position(Some(Ordering::Loose), |this| {
+            this.wrap_expression(arena, left)
+        });
 
         let right_value = self.not_in_tail_position(Some(Ordering::Strict), |this| {
-            this.negate_bool_expression(right)
+            this.negate_bool_expression(arena, right)
         });
 
         let right_check = docvec![
-            line(),
-            "if (",
-            right_value.nest(INDENT),
-            ") {",
+            arena,
+            LINE_DOCUMENT,
+            IF_SPACE_OPEN_PAREN_DOCUMENT,
+            right_value.nest(arena, INDENT),
+            CLOSE_PAREN_SPACE_OPEN_CURLY_DOCUMENT,
             docvec![
-                line(),
-                self.throw_error("assert", message, location, fields)
+                arena,
+                LINE_DOCUMENT,
+                self.throw_error(arena, "assert", message, location, fields)
             ]
-            .nest(INDENT),
-            line(),
-            "}",
+            .nest(arena, INDENT),
+            LINE_DOCUMENT,
+            CLOSE_CURLY_DOCUMENT,
         ];
 
         docvec![
-            self.source_map_tracker(location.start),
-            "if (",
-            left_value.nest(INDENT),
-            ") {",
-            right_check.nest(INDENT),
-            line(),
-            "} else {",
+            arena,
+            self.source_map_tracker(arena, location.start),
+            IF_SPACE_OPEN_PAREN_DOCUMENT,
+            left_value.nest(arena, INDENT),
+            CLOSE_PAREN_SPACE_OPEN_CURLY_DOCUMENT,
+            right_check.nest(arena, INDENT),
+            LINE_DOCUMENT,
+            CLOSE_CURLY_ELSE_OPEN_CURLY_DOCUMENT,
             docvec![
-                line(),
-                self.throw_error("assert", message, location, fields_if_short_circuiting)
+                arena,
+                LINE_DOCUMENT,
+                self.throw_error(
+                    arena,
+                    "assert",
+                    message,
+                    location,
+                    fields_if_short_circuiting
+                )
             ]
-            .nest(INDENT),
-            line(),
-            "}"
+            .nest(arena, INDENT),
+            LINE_DOCUMENT,
+            CLOSE_CURLY_DOCUMENT
         ]
     }
 
@@ -1336,83 +1849,110 @@ impl<'module, 'a> Generator<'module, 'a> {
     /// need to store the values of them in variables beforehand.
     fn assert_or(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         left: &'a TypedExpr,
         right: &'a TypedExpr,
-        message: &Document<'a>,
+        message: &Document<'a, 'doc>,
         location: SrcSpan,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         let fields = vec![
-            ("kind", string("binary_operator")),
-            ("operator", string("||")),
+            ("kind", string(arena, "binary_operator")),
+            ("operator", string(arena, "||")),
             (
                 "left",
                 self.asserted_expression(
+                    arena,
                     AssertExpression::from_expression(left),
-                    Some("false".to_doc()),
+                    Some(FALSE_LOWERCASE_DOCUMENT),
                     left.location(),
                 ),
             ),
             (
                 "right",
                 self.asserted_expression(
+                    arena,
                     AssertExpression::from_expression(right),
-                    Some("false".to_doc()),
+                    Some(FALSE_LOWERCASE_DOCUMENT),
                     right.location(),
                 ),
             ),
-            ("start", location.start.to_doc()),
-            ("end", right.location().end.to_doc()),
-            ("expression_start", left.location().start.to_doc()),
+            ("start", location.start.to_doc(arena)),
+            ("end", right.location().end.to_doc(arena)),
+            ("expression_start", left.location().start.to_doc(arena)),
         ];
 
-        let left_value =
-            self.not_in_tail_position(Some(Ordering::Loose), |this| this.child_expression(left));
+        let left_value = self.not_in_tail_position(Some(Ordering::Loose), |this| {
+            this.child_expression(arena, left)
+        });
 
-        let right_value =
-            self.not_in_tail_position(Some(Ordering::Strict), |this| this.child_expression(right));
+        let right_value = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+            this.child_expression(arena, right)
+        });
 
         docvec![
-            line(),
-            self.source_map_tracker(location.start),
-            "if (",
-            docvec!["!(", left_value, " || ", right_value, ")"].nest(INDENT),
-            ") {",
+            arena,
+            LINE_DOCUMENT,
+            self.source_map_tracker(arena, location.start),
+            IF_SPACE_OPEN_PAREN_DOCUMENT,
             docvec![
-                line(),
-                self.throw_error("assert", message, location, fields)
+                arena,
+                EXCLAMATION_MARK_OPEN_PAREN_DOCUMENT,
+                left_value,
+                SPACE_DOUBLE_VERTICAL_BAR_SPACE_DOCUMENT,
+                right_value,
+                CLOSE_PAREN_DOCUMENT
             ]
-            .nest(INDENT),
-            line(),
-            "}",
+            .nest(arena, INDENT),
+            CLOSE_PAREN_SPACE_OPEN_CURLY_DOCUMENT,
+            docvec![
+                arena,
+                LINE_DOCUMENT,
+                self.throw_error(arena, "assert", message, location, fields)
+            ]
+            .nest(arena, INDENT),
+            LINE_DOCUMENT,
+            CLOSE_CURLY_DOCUMENT,
         ]
     }
 
-    fn assign_to_variable(&mut self, value: &'a TypedExpr) -> Document<'a> {
+    fn assign_to_variable(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        value: &'a TypedExpr,
+    ) -> Document<'a, 'doc> {
         if let TypedExpr::Var { .. } = value {
-            self.expression(value)
+            self.expression(arena, value)
         } else {
-            let value = self.wrap_expression(value);
+            let value = self.wrap_expression(arena, value);
             let variable = self.next_local_var(&ASSIGNMENT_VAR.into());
-            let assignment = docvec!["let ", variable.clone(), " = ", value, ";"];
+            let assignment = docvec![
+                arena,
+                LET_SPACE_DOCUMENT,
+                variable.clone(),
+                SPACE_EQUAL_SPACE_DOCUMENT,
+                value,
+                SEMICOLON_DOCUMENT
+            ];
             self.statement_level.push(assignment);
-            variable.to_doc()
+            variable.to_doc(arena)
         }
     }
 
     fn asserted_expression(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         kind: AssertExpression,
-        value: Option<Document<'a>>,
+        value: Option<Document<'a, 'doc>>,
         location: SrcSpan,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         let kind = match kind {
-            AssertExpression::Literal => string("literal"),
-            AssertExpression::Expression => string("expression"),
-            AssertExpression::Unevaluated => string("unevaluated"),
+            AssertExpression::Literal => string(arena, "literal"),
+            AssertExpression::Expression => string(arena, "expression"),
+            AssertExpression::Unevaluated => string(arena, "unevaluated"),
         };
 
-        let start = location.start.to_doc();
-        let end = location.end.to_doc();
+        let start = location.start.to_doc(arena);
+        let end = location.end.to_doc(arena);
         let items = if let Some(value) = value {
             vec![
                 ("kind", kind),
@@ -1425,43 +1965,113 @@ impl<'module, 'a> Generator<'module, 'a> {
         };
 
         wrap_object(
+            arena,
             items
                 .into_iter()
-                .map(|(key, value)| (key.to_doc(), Some(value))),
+                .map(|(key, value)| (key.to_doc(arena), Some(value))),
         )
     }
 
-    fn tuple(&mut self, elements: &'a [TypedExpr]) -> Document<'a> {
+    fn tuple(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        elements: &'a [TypedExpr],
+    ) -> Document<'a, 'doc> {
         self.not_in_tail_position(Some(Ordering::Strict), |this| {
-            array(elements.iter().map(|element| this.wrap_expression(element)))
+            array(
+                arena,
+                elements
+                    .iter()
+                    .map(|element| this.wrap_expression(arena, element)),
+            )
         })
     }
 
-    fn call(&mut self, fun: &'a TypedExpr, arguments: &'a [TypedCallArg]) -> Document<'a> {
+    fn call(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        fun: &'a TypedExpr,
+        arguments: &'a [TypedCallArg],
+    ) -> Document<'a, 'doc> {
+        if let TypedExpr::Var { name, .. } = fun
+            && self.function_name == *name
+            && self.current_function.can_recurse()
+            && self.function_position.is_tail()
+            && self.current_scope.counter(name) == Some(0)
+        {
+            return self.tail_call(arena, arguments);
+        }
+
         let arguments = arguments
             .iter()
             .map(|element| {
                 self.not_in_tail_position(Some(Ordering::Strict), |this| {
-                    this.wrap_expression(&element.value)
+                    this.wrap_expression(arena, &element.value)
                 })
             })
             .collect_vec();
 
-        self.call_with_doc_arguments(fun, arguments)
+        self.call_with_doc_arguments(arena, fun, arguments)
+    }
+
+    fn tail_call(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        arguments: &'a [TypedCallArg],
+    ) -> Document<'a, 'doc> {
+        // Record that tail recursion is happening so that we know to
+        // render the loop at the top level of the function.
+        self.tail_recursion_used = true;
+
+        let mut assignments = Vec::with_capacity(arguments.len());
+
+        for (index, argument) in arguments.iter().enumerate() {
+            // If the original parameter is passed through in the same position, we don't
+            // need to reassign it. This skips dummy assignments, like `wibble = wibble;`.
+            if argument_is_original_parameter(&self.function_name, &argument.value, index) {
+                continue;
+            }
+
+            // Create an assignment for each variable created by the function arguments
+            let mut assignment = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+                this.wrap_expression(arena, &argument.value)
+            });
+
+            // We either assign to the special loop variable or to the normal
+            // identifier directly, depending on if we needed to introduce the
+            // extra local binding earlier.
+            if let Some(&Some(name)) = self.function_arguments.get(index) {
+                let target = if self.loop_variable_arguments.contains(&index) {
+                    docvec![arena, LOOP_DOLLAR_DOCUMENT, name]
+                } else {
+                    maybe_escape_identifier(name).to_doc(arena)
+                };
+                assignment = docvec![arena, target, SPACE_EQUAL_SPACE_DOCUMENT, assignment];
+            }
+
+            // Render discarded values too as they may have side effects.
+            assignments.push(docvec![arena, assignment, SEMICOLON_DOCUMENT]);
+        }
+
+        arena.join(assignments, LINE_DOCUMENT)
     }
 
     fn call_with_doc_arguments(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         fun: &'a TypedExpr,
-        arguments: Vec<Document<'a>>,
-    ) -> Document<'a> {
+        arguments: Vec<Document<'a, 'doc>>,
+    ) -> Document<'a, 'doc> {
         match fun {
             // Qualified record construction
             TypedExpr::ModuleSelect {
                 constructor: ModuleValueConstructor::Record { name, .. },
                 module_alias,
                 ..
-            } => self.wrap_return(construct_record(Some(module_alias), name, arguments)),
+            } => self.wrap_return(
+                arena,
+                construct_record(arena, Some(module_alias), name, arguments),
+            ),
 
             // Record construction
             TypedExpr::Var {
@@ -1481,44 +2091,7 @@ impl<'module, 'a> Generator<'module, 'a> {
                         self.tracker.error_used = true;
                     }
                 }
-                self.wrap_return(construct_record(None, name, arguments))
-            }
-
-            // Tail call optimisation. If we are calling the current function
-            // and we are in tail position we can avoid creating a new stack
-            // frame, enabling recursion with constant memory usage.
-            TypedExpr::Var { name, .. }
-                if self.function_name == *name
-                    && self.current_function.can_recurse()
-                    && self.function_position.is_tail()
-                    && self.current_scope_vars.get(name) == Some(&0) =>
-            {
-                let mut docs = Vec::with_capacity(arguments.len() * 4);
-                // Record that tail recursion is happening so that we know to
-                // render the loop at the top level of the function.
-                self.tail_recursion_used = true;
-
-                for (i, (element, argument)) in arguments
-                    .into_iter()
-                    .zip(&self.function_arguments)
-                    .enumerate()
-                {
-                    if i != 0 {
-                        docs.push(line());
-                    }
-                    // Create an assignment for each variable created by the function arguments
-                    if let Some(name) = argument {
-                        docs.push("loop$".to_doc());
-                        docs.push(name.to_doc());
-                        docs.push(" = ".to_doc());
-                    }
-                    // Render the value given to the function. Even if it is not
-                    // assigned we still render it because the expression may
-                    // have some side effects.
-                    docs.push(element);
-                    docs.push(";".to_doc());
-                }
-                docs.to_doc()
+                self.wrap_return(arena, construct_record(arena, None, name, arguments))
             }
 
             TypedExpr::Int { .. }
@@ -1545,35 +2118,36 @@ impl<'module, 'a> Generator<'module, 'a> {
             | TypedExpr::NegateBool { .. }
             | TypedExpr::NegateInt { .. }
             | TypedExpr::Invalid { .. } => {
-                let fun = self.not_in_tail_position(None, |this| -> Document<'_> {
+                let fun = self.not_in_tail_position(None, |this| {
                     let is_fn_literal = matches!(fun, TypedExpr::Fn { .. });
-                    let fun = this.wrap_expression(fun);
+                    let fun = this.wrap_expression(arena, fun);
                     if is_fn_literal {
-                        docvec!["(", fun, ")"]
+                        docvec![arena, OPEN_PAREN_DOCUMENT, fun, CLOSE_PAREN_DOCUMENT]
                     } else {
                         fun
                     }
                 });
-                let arguments = call_arguments(arguments);
-                self.wrap_return(docvec![fun, arguments])
+                let arguments = call_arguments(arena, arguments);
+                self.wrap_return(arena, docvec![arena, fun, arguments])
             }
         }
     }
 
     fn fn_(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         arguments: &'a [TypedArg],
         body: &'a [TypedStatement],
         kind: &FunctionLiteralKind,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         // New function, this is now the tail position
         let function_position = std::mem::replace(&mut self.function_position, Position::Tail);
         let scope_position = std::mem::replace(&mut self.scope_position, Position::Tail);
 
         // And there's a new scope
-        let scope = self.current_scope_vars.clone();
+        let scope = self.current_scope.clone();
         for name in arguments.iter().flat_map(Arg::get_variable_name) {
-            let _ = self.current_scope_vars.insert(name.clone(), 0);
+            self.current_scope.set_counter(name, 0);
         }
 
         // This is a new function so track that so that we don't
@@ -1582,180 +2156,270 @@ impl<'module, 'a> Generator<'module, 'a> {
         std::mem::swap(&mut self.current_function, &mut current_function);
 
         // Generate the function body
-        let result = self.statements(body);
+        let result = self.statements(arena, body);
 
         // Reset function name, scope, and tail position tracking
         self.function_position = function_position;
         self.scope_position = scope_position;
-        self.current_scope_vars = scope;
+        self.current_scope = scope;
         std::mem::swap(&mut self.current_function, &mut current_function);
 
-        let mut docs = docvec![];
+        let mut docs = EMPTY_DOCUMENT;
 
         // If the function is a use then we need to add a source map tracker
         // before the result to denote that the function is created by the use
         if let FunctionLiteralKind::Use { location } = kind {
-            docs = docs.append(self.source_map_tracker(location.start));
+            docs = docs.append(arena, self.source_map_tracker(arena, location.start));
         }
-        docs = docs.append(fun_arguments(arguments, false));
-        docs = docs.append(" => {".to_doc());
-        docs = docs.append(break_("", " "));
-        docs = docs.append(result);
+        docs = docs.append(arena, fun_arguments(arena, arguments, None));
+        docs = docs.append(arena, SPACE_EQUAL_ARROW_SPACE_OPEN_CURLY_DOCUMENT);
+        docs = docs.append(arena, BREAKABLE_SPACE_DOCUMENT);
+        docs = docs.append(arena, result);
 
-        docvec![docs.nest(INDENT).append(break_("", " ")).group(), "}",]
+        docvec![
+            arena,
+            docs.nest(arena, INDENT)
+                .append(arena, BREAKABLE_SPACE_DOCUMENT)
+                .group(arena),
+            CLOSE_CURLY_DOCUMENT,
+        ]
     }
 
-    fn record_access(&mut self, record: &'a TypedExpr, label: &'a str) -> Document<'a> {
+    fn record_access(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        record: &'a TypedExpr,
+        label: &'a str,
+    ) -> Document<'a, 'doc> {
         self.not_in_tail_position(None, |this| {
-            let record = this.wrap_expression(record);
-            docvec![record, ".", maybe_escape_property(label)]
+            let record = this.wrap_expression(arena, record);
+            docvec![arena, record, DOT_DOCUMENT, maybe_escape_property(label)]
         })
     }
 
-    fn positional_access(&mut self, record: &'a TypedExpr, index: u64) -> Document<'a> {
+    fn positional_access(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        record: &'a TypedExpr,
+        index: u64,
+    ) -> Document<'a, 'doc> {
         self.not_in_tail_position(None, |this| {
-            let record = this.wrap_expression(record);
-            docvec![record, "[", index, "]"]
+            let record = this.wrap_expression(arena, record);
+            docvec![
+                arena,
+                record,
+                OPEN_SQUARE_DOCUMENT,
+                index,
+                CLOSE_SQUARE_DOCUMENT
+            ]
         })
     }
 
     fn record_update(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         updated_record_assigned_name: &'a Option<EcoString>,
         updated_record: &'a TypedExpr,
         constructor: &'a TypedExpr,
         arguments: &'a [TypedCallArg],
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         match updated_record_assigned_name.as_ref() {
             Some(name) => {
                 docvec![
+                    arena,
                     self.not_in_tail_position(None, |this| this.simple_variable_assignment(
+                        arena,
                         name,
                         updated_record,
                         updated_record.location(),
                     )),
-                    line(),
-                    self.call(constructor, arguments),
+                    LINE_DOCUMENT,
+                    self.call(arena, constructor, arguments),
                 ]
             }
-            None => self.call(constructor, arguments),
+            None => self.call(arena, constructor, arguments),
         }
     }
 
-    fn tuple_index(&mut self, tuple: &'a TypedExpr, index: u64) -> Document<'a> {
+    fn tuple_index(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        tuple: &'a TypedExpr,
+        index: u64,
+    ) -> Document<'a, 'doc> {
         self.not_in_tail_position(None, |this| {
-            let tuple = this.wrap_expression(tuple);
-            docvec![tuple, eco_format!("[{index}]")]
+            let tuple = this.wrap_expression(arena, tuple);
+            docvec![arena, tuple, eco_format!("[{index}]")]
         })
     }
 
     fn bin_op(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         name: &'a BinOp,
         left: &'a TypedExpr,
         right: &'a TypedExpr,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         match name {
-            BinOp::And => self.print_bin_op(left, right, "&&"),
-            BinOp::Or => self.print_bin_op(left, right, "||"),
-            BinOp::LtInt | BinOp::LtFloat => self.print_bin_op(left, right, "<"),
-            BinOp::LtEqInt | BinOp::LtEqFloat => self.print_bin_op(left, right, "<="),
-            BinOp::Eq => self.equal(left, right, true),
-            BinOp::NotEq => self.equal(left, right, false),
-            BinOp::GtInt | BinOp::GtFloat => self.print_bin_op(left, right, ">"),
-            BinOp::GtEqInt | BinOp::GtEqFloat => self.print_bin_op(left, right, ">="),
+            BinOp::And => self.print_bin_op(arena, left, right, "&&"),
+            BinOp::Or => self.print_bin_op(arena, left, right, "||"),
+            BinOp::LtInt | BinOp::LtFloat => self.print_bin_op(arena, left, right, "<"),
+            BinOp::LtEqInt | BinOp::LtEqFloat => self.print_bin_op(arena, left, right, "<="),
+            BinOp::Eq => self.equal(arena, left, right, true),
+            BinOp::NotEq => self.equal(arena, left, right, false),
+            BinOp::GtInt | BinOp::GtFloat => self.print_bin_op(arena, left, right, ">"),
+            BinOp::GtEqInt | BinOp::GtEqFloat => self.print_bin_op(arena, left, right, ">="),
             BinOp::Concatenate | BinOp::AddInt | BinOp::AddFloat => {
-                self.print_bin_op(left, right, "+")
+                self.print_bin_op(arena, left, right, "+")
             }
-            BinOp::SubInt | BinOp::SubFloat => self.print_bin_op(left, right, "-"),
-            BinOp::MultInt | BinOp::MultFloat => self.print_bin_op(left, right, "*"),
-            BinOp::RemainderInt => self.remainder_int(left, right),
-            BinOp::DivInt => self.div_int(left, right),
-            BinOp::DivFloat => self.div_float(left, right),
+            BinOp::SubInt | BinOp::SubFloat => self.print_bin_op(arena, left, right, "-"),
+            BinOp::MultInt | BinOp::MultFloat => self.print_bin_op(arena, left, right, "*"),
+            BinOp::RemainderInt => self.remainder_int(arena, left, right),
+            BinOp::DivInt => self.div_int(arena, left, right),
+            BinOp::DivFloat => self.div_float(arena, left, right),
         }
     }
 
-    fn div_int(&mut self, left: &'a TypedExpr, right: &'a TypedExpr) -> Document<'a> {
-        let left_doc =
-            self.not_in_tail_position(Some(Ordering::Strict), |this| this.child_expression(left));
-        let right_doc =
-            self.not_in_tail_position(Some(Ordering::Strict), |this| this.child_expression(right));
+    fn div_int(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        left: &'a TypedExpr,
+        right: &'a TypedExpr,
+    ) -> Document<'a, 'doc> {
+        let left_doc = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+            this.child_expression(arena, left)
+        });
+        let right_doc = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+            this.child_expression(arena, right)
+        });
 
         // If we have a constant value divided by zero then it's safe to replace
         // it directly with 0.
         if left.is_literal() && right.is_zero_compile_time_number() {
-            "0".to_doc()
+            "0".to_doc(arena)
         } else if right.is_non_zero_compile_time_number() {
             let division = if let TypedExpr::BinOp { .. } = left {
-                docvec![left_doc.surround("(", ")"), " / ", right_doc]
+                docvec![
+                    arena,
+                    left_doc.surround(arena, OPEN_PAREN_DOCUMENT, CLOSE_PAREN_DOCUMENT),
+                    SPACE_SLASH_SPACE_DOCUMENT,
+                    right_doc
+                ]
             } else {
-                docvec![left_doc, " / ", right_doc]
+                docvec![arena, left_doc, SPACE_SLASH_SPACE_DOCUMENT, right_doc]
             };
-            docvec!["globalThis.Math.trunc", wrap_arguments([division])]
+            docvec![
+                arena,
+                GLOBAL_THIS_DOT_MATH_DOT_TRUNC_DOCUMENT,
+                wrap_arguments(arena, [division])
+            ]
         } else {
             self.tracker.int_division_used = true;
-            docvec!["divideInt", wrap_arguments([left_doc, right_doc])]
+            docvec![
+                arena,
+                DIVIDE_INT_DOCUMENT,
+                wrap_arguments(arena, [left_doc, right_doc])
+            ]
         }
     }
 
-    fn remainder_int(&mut self, left: &'a TypedExpr, right: &'a TypedExpr) -> Document<'a> {
-        let left_doc =
-            self.not_in_tail_position(Some(Ordering::Strict), |this| this.child_expression(left));
-        let right_doc =
-            self.not_in_tail_position(Some(Ordering::Strict), |this| this.child_expression(right));
+    fn remainder_int(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        left: &'a TypedExpr,
+        right: &'a TypedExpr,
+    ) -> Document<'a, 'doc> {
+        let left_doc = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+            this.child_expression(arena, left)
+        });
+        let right_doc = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+            this.child_expression(arena, right)
+        });
 
         // If we have a constant value divided by zero then it's safe to replace
         // it directly with 0.
         if left.is_literal() && right.is_zero_compile_time_number() {
-            "0".to_doc()
+            "0".to_doc(arena)
         } else if right.is_non_zero_compile_time_number() {
             if let TypedExpr::BinOp { .. } = left {
-                docvec![left_doc.surround("(", ")"), " % ", right_doc]
+                docvec![
+                    arena,
+                    left_doc.surround(arena, OPEN_PAREN_DOCUMENT, CLOSE_PAREN_DOCUMENT),
+                    SPACE_MODULO_SPACE_DOCUMENT,
+                    right_doc
+                ]
             } else {
-                docvec![left_doc, " % ", right_doc]
+                docvec![arena, left_doc, SPACE_MODULO_SPACE_DOCUMENT, right_doc]
             }
         } else {
             self.tracker.int_remainder_used = true;
-            docvec!["remainderInt", wrap_arguments([left_doc, right_doc])]
+            docvec![
+                arena,
+                "remainderInt",
+                wrap_arguments(arena, [left_doc, right_doc])
+            ]
         }
     }
 
-    fn div_float(&mut self, left: &'a TypedExpr, right: &'a TypedExpr) -> Document<'a> {
-        let left_doc =
-            self.not_in_tail_position(Some(Ordering::Strict), |this| this.child_expression(left));
-        let right_doc =
-            self.not_in_tail_position(Some(Ordering::Strict), |this| this.child_expression(right));
+    fn div_float(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        left: &'a TypedExpr,
+        right: &'a TypedExpr,
+    ) -> Document<'a, 'doc> {
+        let left_doc = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+            this.child_expression(arena, left)
+        });
+        let right_doc = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+            this.child_expression(arena, right)
+        });
 
         // If we have a constant value divided by zero then it's safe to replace
         // it directly with 0.
         if left.is_literal() && right.is_zero_compile_time_number() {
-            "0.0".to_doc()
+            "0.0".to_doc(arena)
         } else if right.is_non_zero_compile_time_number() {
             if let TypedExpr::BinOp { .. } = left {
-                docvec![left_doc.surround("(", ")"), " / ", right_doc]
+                docvec![
+                    arena,
+                    left_doc.surround(arena, OPEN_PAREN_DOCUMENT, CLOSE_PAREN_DOCUMENT),
+                    SPACE_SLASH_SPACE_DOCUMENT,
+                    right_doc
+                ]
             } else {
-                docvec![left_doc, " / ", right_doc]
+                docvec![arena, left_doc, SPACE_SLASH_SPACE_DOCUMENT, right_doc]
             }
         } else {
             self.tracker.float_division_used = true;
-            docvec!["divideFloat", wrap_arguments([left_doc, right_doc])]
+            docvec![
+                arena,
+                "divideFloat",
+                wrap_arguments(arena, [left_doc, right_doc])
+            ]
         }
     }
 
     fn equal(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         left: &'a TypedExpr,
         right: &'a TypedExpr,
         should_be_equal: bool,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         // If it is a simple scalar type then we can use JS' reference identity
         if is_js_scalar(left.type_()) {
-            let left_doc = self
-                .not_in_tail_position(Some(Ordering::Strict), |this| this.child_expression(left));
-            let right_doc = self
-                .not_in_tail_position(Some(Ordering::Strict), |this| this.child_expression(right));
-            let operator = if should_be_equal { " === " } else { " !== " };
-            return docvec![left_doc, operator, right_doc];
+            let left_doc = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+                this.child_expression(arena, left)
+            });
+            let right_doc = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+                this.child_expression(arena, right)
+            });
+            let operator = if should_be_equal {
+                SPACE_TRIPLE_EQUAL_SPACE_DOCUMENT
+            } else {
+                SPACE_EXCLAMATION_MARK_DOUBLE_EQUAL_SPACE_DOCUMENT
+            };
+            return docvec![arena, left_doc, operator, right_doc];
         }
 
         // For comparison with singleton custom types, ie, one with no fields.
@@ -1765,7 +2429,7 @@ impl<'module, 'a> Generator<'module, 'a> {
         //    Wibble
         //    Wobble
         //  }
-
+        //
         //  pub fn is_wibble(w: Wibble) -> Bool {
         //    w == Wibble
         //  }
@@ -1774,42 +2438,59 @@ impl<'module, 'a> Generator<'module, 'a> {
         // because the first approach needs to construct a new Wibble, and then call the isEqual function,
         // which supports any shape of data, and so does a lot of extra logic which isn't necessary.
 
-        if let Some(doc) = self.singleton_variant_equality(left, right, should_be_equal) {
+        if let Some(doc) = self.singleton_variant_equality(arena, left, right, should_be_equal) {
             return doc;
         }
 
-        if let Some(doc) = self.singleton_variant_equality(right, left, should_be_equal) {
+        if let Some(doc) = self.singleton_variant_equality(arena, right, left, should_be_equal) {
             return doc;
         }
 
         // Other types must be compared using structural equality
-        let left =
-            self.not_in_tail_position(Some(Ordering::Strict), |this| this.wrap_expression(left));
-        let right =
-            self.not_in_tail_position(Some(Ordering::Strict), |this| this.wrap_expression(right));
+        let left = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+            this.wrap_expression(arena, left)
+        });
+        let right = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+            this.wrap_expression(arena, right)
+        });
 
-        self.prelude_equal_call(should_be_equal, left, right)
+        self.prelude_equal_call(arena, should_be_equal, left, right)
     }
 
     fn singleton_variant_equality(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         left: &'a TypedExpr,
         right: &'a TypedExpr,
         should_be_equal: bool,
-    ) -> Option<Document<'a>> {
+    ) -> Option<Document<'a, 'doc>> {
         match right {
             TypedExpr::Var {
+                name,
                 constructor:
                     ValueConstructor {
-                        variant: ValueConstructorVariant::Record { arity: 0, name, .. },
+                        variant:
+                            ValueConstructorVariant::Record {
+                                arity: 0,
+                                name: variant_name,
+                                ..
+                            },
                         ..
                     },
                 ..
             } => {
                 let left_doc = self.not_in_tail_position(Some(Ordering::Strict), |this| {
-                    this.wrap_expression(left)
+                    this.wrap_expression(arena, left)
                 });
-                Some(self.singleton_equal(left_doc, None, name, should_be_equal))
+                Some(self.singleton_equal(
+                    arena,
+                    left_doc,
+                    None,
+                    name.clone(),
+                    should_be_equal,
+                    variant_name.clone(),
+                    right.type_(),
+                ))
             }
             TypedExpr::ModuleSelect {
                 module_alias,
@@ -1817,9 +2498,34 @@ impl<'module, 'a> Generator<'module, 'a> {
                 ..
             } => {
                 let left_doc = self.not_in_tail_position(Some(Ordering::Strict), |this| {
-                    this.wrap_expression(left)
+                    this.wrap_expression(arena, left)
                 });
-                Some(self.singleton_equal(left_doc, Some(module_alias), name, should_be_equal))
+                Some(self.singleton_equal(
+                    arena,
+                    left_doc,
+                    Some(module_alias),
+                    name.clone(),
+                    should_be_equal,
+                    name.clone(),
+                    right.type_(),
+                ))
+            }
+            // Empty lists are implemented as a variant with no fields, so we can
+            // use `instanceof` for a faster check.
+            TypedExpr::List { elements, .. } if elements.is_empty() => {
+                let left_doc = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+                    this.wrap_expression(arena, left)
+                });
+                self.tracker.list_empty_class_used = true;
+                Some(self.singleton_equal(
+                    arena,
+                    left_doc,
+                    None,
+                    "$Empty".into(),
+                    should_be_equal,
+                    "Empty".into(),
+                    right.type_(),
+                ))
             }
             TypedExpr::Int { .. }
             | TypedExpr::Float { .. }
@@ -1848,262 +2554,361 @@ impl<'module, 'a> Generator<'module, 'a> {
         }
     }
 
+    #[expect(clippy::too_many_arguments)]
     fn singleton_equal(
-        &self,
-        value: Document<'a>,
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        value: Document<'a, 'doc>,
         module: Option<&'a str>,
-        name: &'a str,
+        name: EcoString,
         should_be_equal: bool,
-    ) -> Document<'a> {
+        variant_name: EcoString,
+        type_: Arc<Type>,
+    ) -> Document<'a, 'doc> {
+        // If we're using this variant unqualified, register it as used so that
+        // we know to import it. This `instanceof` check only happens if the
+        // variant has no fields, so we don't need to check that here.
+        if module.is_none()
+            && let Some((package, module, type_name)) = type_.named_type_name_and_package()
+        {
+            _ = self
+                .tracker
+                .variants_used_in_instanceof
+                .insert(TypeVariant {
+                    package,
+                    module,
+                    type_name,
+                    name: variant_name,
+                });
+        }
         let record = if let Some(module) = module {
-            docvec!["$", module, ".", name]
+            docvec![arena, DOLLAR_DOCUMENT, module, DOT_DOCUMENT, name]
         } else {
-            name.to_doc()
+            name.to_doc(arena)
         };
 
         if should_be_equal {
-            docvec![value, " instanceof ", record]
+            docvec![arena, value, SPACE_INSTANCE_OF_SPACE_DOCUMENT, record]
         } else {
-            docvec!["!(", value, " instanceof ", record, ")"]
+            docvec![
+                arena,
+                EXCLAMATION_MARK_OPEN_PAREN_DOCUMENT,
+                value,
+                SPACE_INSTANCE_OF_SPACE_DOCUMENT,
+                record,
+                CLOSE_PAREN_DOCUMENT
+            ]
         }
     }
 
     fn equal_with_doc_operands(
         &mut self,
-        left: Document<'a>,
-        right: Document<'a>,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        left: Document<'a, 'doc>,
+        right: Document<'a, 'doc>,
         type_: Arc<Type>,
         should_be_equal: bool,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         // If it is a simple scalar type then we can use JS' reference identity
         if is_js_scalar(type_) {
-            let operator = if should_be_equal { " === " } else { " !== " };
-            return docvec![left, operator, right];
+            let operator = if should_be_equal {
+                SPACE_TRIPLE_EQUAL_SPACE_DOCUMENT
+            } else {
+                SPACE_EXCLAMATION_MARK_DOUBLE_EQUAL_SPACE_DOCUMENT
+            };
+            return docvec![arena, left, operator, right];
         }
 
         // Other types must be compared using structural equality
-        self.prelude_equal_call(should_be_equal, left, right)
+        self.prelude_equal_call(arena, should_be_equal, left, right)
     }
 
     pub(super) fn prelude_equal_call(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         should_be_equal: bool,
-        left: Document<'a>,
-        right: Document<'a>,
-    ) -> Document<'a> {
+        left: Document<'a, 'doc>,
+        right: Document<'a, 'doc>,
+    ) -> Document<'a, 'doc> {
         // Record that we need to import the prelude's isEqual function into the module
         self.tracker.object_equality_used = true;
         // Construct the call
-        let arguments = wrap_arguments([left, right]);
+        let arguments = wrap_arguments(arena, [left, right]);
         let operator = if should_be_equal {
-            "isEqual"
+            IS_EQUAL_DOCUMENT
         } else {
-            "!isEqual"
+            EXCLAMATION_MARK_IS_EQUAL_DOCUMENT
         };
-        docvec![operator, arguments]
+        docvec![arena, operator, arguments]
     }
 
     fn print_bin_op(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         left: &'a TypedExpr,
         right: &'a TypedExpr,
         op: &'a str,
-    ) -> Document<'a> {
-        let left =
-            self.not_in_tail_position(Some(Ordering::Strict), |this| this.child_expression(left));
-        let right =
-            self.not_in_tail_position(Some(Ordering::Strict), |this| this.child_expression(right));
-        docvec![left, " ", op, " ", right]
+    ) -> Document<'a, 'doc> {
+        let left = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+            this.child_expression(arena, left)
+        });
+        let right = self.not_in_tail_position(Some(Ordering::Strict), |this| {
+            this.child_expression(arena, right)
+        });
+        docvec![arena, left, SPACE_DOCUMENT, op, SPACE_DOCUMENT, right]
     }
 
     pub(super) fn bin_op_with_doc_operands(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         name: BinOp,
-        left: Document<'a>,
-        right: Document<'a>,
+        left: Document<'a, 'doc>,
+        right: Document<'a, 'doc>,
         type_: &Arc<Type>,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         match name {
-            BinOp::And => docvec![left, " && ", right],
-            BinOp::Or => docvec![left, " || ", right],
-            BinOp::LtInt | BinOp::LtFloat => docvec![left, " < ", right],
-            BinOp::LtEqInt | BinOp::LtEqFloat => docvec![left, " <= ", right],
-            BinOp::Eq => self.equal_with_doc_operands(left, right, type_.clone(), true),
-            BinOp::NotEq => self.equal_with_doc_operands(left, right, type_.clone(), false),
-            BinOp::GtInt | BinOp::GtFloat => docvec![left, " > ", right],
-            BinOp::GtEqInt | BinOp::GtEqFloat => docvec![left, " >= ", right],
-            BinOp::Concatenate | BinOp::AddInt | BinOp::AddFloat => {
-                docvec![left, " + ", right]
+            BinOp::And => docvec![arena, left, SPACE_DOUBLE_AMPERSAND_SPACE_DOCUMENT, right],
+            BinOp::Or => docvec![arena, left, SPACE_DOUBLE_VERTICAL_BAR_SPACE_DOCUMENT, right],
+            BinOp::LtInt | BinOp::LtFloat => {
+                docvec![arena, left, SPACE_LT_INT_SPACE_DOCUMENT, right]
             }
-            BinOp::SubInt | BinOp::SubFloat => docvec![left, " - ", right],
-            BinOp::MultInt | BinOp::MultFloat => docvec![left, " * ", right],
+            BinOp::LtEqInt | BinOp::LtEqFloat => {
+                docvec![arena, left, SPACE_LT_EQ_INT_SPACE_DOCUMENT, right]
+            }
+            BinOp::Eq => self.equal_with_doc_operands(arena, left, right, type_.clone(), true),
+            BinOp::NotEq => self.equal_with_doc_operands(arena, left, right, type_.clone(), false),
+            BinOp::GtInt | BinOp::GtFloat => {
+                docvec![arena, left, SPACE_GT_INT_SPACE_DOCUMENT, right]
+            }
+            BinOp::GtEqInt | BinOp::GtEqFloat => {
+                docvec![arena, left, SPACE_GT_EQ_INT_SPACE_DOCUMENT, right]
+            }
+            BinOp::Concatenate | BinOp::AddInt | BinOp::AddFloat => {
+                docvec![arena, left, SPACE_PLUS_SPACE_DOCUMENT, right]
+            }
+            BinOp::SubInt | BinOp::SubFloat => {
+                docvec![arena, left, SPACE_MINUS_SPACE_DOCUMENT, right]
+            }
+            BinOp::MultInt | BinOp::MultFloat => {
+                docvec![arena, left, SPACE_TIMES_SPACE_DOCUMENT, right]
+            }
             BinOp::RemainderInt => {
                 self.tracker.int_remainder_used = true;
-                docvec!["remainderInt", wrap_arguments([left, right])]
+                docvec![
+                    arena,
+                    CAMEL_CASE_REMAINDER_INT_DOCUMENT,
+                    wrap_arguments(arena, [left, right])
+                ]
             }
             BinOp::DivInt => {
                 self.tracker.int_division_used = true;
-                docvec!["divideInt", wrap_arguments([left, right])]
+                docvec![
+                    arena,
+                    DIVIDE_INT_DOCUMENT,
+                    wrap_arguments(arena, [left, right])
+                ]
             }
             BinOp::DivFloat => {
                 self.tracker.float_division_used = true;
-                docvec!["divideFloat", wrap_arguments([left, right])]
+                docvec![
+                    arena,
+                    DIVIDE_FLOAT_DOCUMENT,
+                    wrap_arguments(arena, [left, right])
+                ]
             }
         }
     }
 
-    fn todo(&mut self, message: Option<&'a TypedExpr>, location: &'a SrcSpan) -> Document<'a> {
+    fn todo(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        message: Option<&'a TypedExpr>,
+        location: &'a SrcSpan,
+    ) -> Document<'a, 'doc> {
         let message = match message {
-            Some(m) => self.not_in_tail_position(None, |this| this.wrap_expression(m)),
-            None => string("`todo` expression evaluated. This code has not yet been implemented."),
+            Some(m) => self.not_in_tail_position(None, |this| this.wrap_expression(arena, m)),
+            None => string(
+                arena,
+                "`todo` expression evaluated. This code has not yet been implemented.",
+            ),
         };
-        self.throw_error("todo", &message, *location, vec![])
+        self.throw_error(arena, "todo", &message, *location, vec![])
     }
 
-    fn panic(&mut self, location: &'a SrcSpan, message: Option<&'a TypedExpr>) -> Document<'a> {
+    fn panic(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        location: &'a SrcSpan,
+        message: Option<&'a TypedExpr>,
+    ) -> Document<'a, 'doc> {
         let message = match message {
-            Some(m) => self.not_in_tail_position(None, |this| this.wrap_expression(m)),
-            None => string("`panic` expression evaluated."),
+            Some(m) => self.not_in_tail_position(None, |this| this.wrap_expression(arena, m)),
+            None => string(arena, "`panic` expression evaluated."),
         };
-        self.throw_error("panic", &message, *location, vec![])
+        self.throw_error(arena, "panic", &message, *location, vec![])
     }
 
     pub(crate) fn throw_error<Fields>(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         error_name: &'a str,
-        message: &Document<'a>,
+        message: &Document<'a, 'doc>,
         location: SrcSpan,
         fields: Fields,
-    ) -> Document<'a>
+    ) -> Document<'a, 'doc>
     where
-        Fields: IntoIterator<Item = (&'a str, Document<'a>)>,
+        Fields: IntoIterator<Item = (&'a str, Document<'a, 'doc>)>,
     {
         self.tracker.make_error_used = true;
-        let module = self.module_name.clone().to_doc().surround('"', '"');
-        let function = self.function_name.clone().to_doc().surround("\"", "\"");
-        let line = self.line_numbers.line_number(location.start).to_doc();
-        let fields = wrap_object(fields.into_iter().map(|(k, v)| (k.to_doc(), Some(v))));
+        let module = self.module_name.clone().to_doc(arena).surround(
+            arena,
+            DOUBLE_QUOTE_DOCUMENT,
+            DOUBLE_QUOTE_DOCUMENT,
+        );
+        let function = self.function_name.clone().to_doc(arena).surround(
+            arena,
+            DOUBLE_QUOTE_DOCUMENT,
+            DOUBLE_QUOTE_DOCUMENT,
+        );
+        let line = self.line_numbers.line_number(location.start).to_doc(arena);
+        let fields = wrap_object(
+            arena,
+            fields.into_iter().map(|(k, v)| (k.to_doc(arena), Some(v))),
+        );
 
         docvec![
-            self.source_map_tracker(location.start),
-            "throw makeError",
-            wrap_arguments([
-                string(error_name),
-                "FILEPATH".to_doc(),
-                module,
-                line,
-                function,
-                message.clone(),
-                fields
-            ]),
+            arena,
+            self.source_map_tracker(arena, location.start),
+            THROW_MAKE_ERROR_DOCUMENT,
+            wrap_arguments(
+                arena,
+                [
+                    string(arena, error_name),
+                    FILEPATH_UPPERCASE_DOCUMENT,
+                    module,
+                    line,
+                    function,
+                    *message,
+                    fields
+                ]
+            ),
         ]
     }
 
     fn module_select(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         module: &'a str,
         label: &'a EcoString,
         constructor: &'a ModuleValueConstructor,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         match constructor {
             ModuleValueConstructor::Fn { .. } | ModuleValueConstructor::Constant { .. } => {
-                docvec!["$", module, ".", maybe_escape_identifier(label)]
+                docvec![
+                    arena,
+                    DOLLAR_DOCUMENT,
+                    module,
+                    DOT_DOCUMENT,
+                    maybe_escape_identifier(label)
+                ]
             }
 
             ModuleValueConstructor::Record {
                 name, arity, type_, ..
-            } => record_constructor(type_.clone(), Some(module), name, *arity, self.tracker),
+            } => self.record_constructor(arena, type_.clone(), Some(module), name, name, *arity),
         }
     }
 
     fn echo(
         &mut self,
-        expression: Document<'a>,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        expression: Document<'a, 'doc>,
         message: Option<&'a TypedExpr>,
         location: &'a SrcSpan,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         self.tracker.echo_used = true;
 
         let message = match message {
-            Some(message) => self
-                .not_in_tail_position(Some(Ordering::Strict), |this| this.wrap_expression(message)),
-            None => "undefined".to_doc(),
+            Some(message) => self.not_in_tail_position(Some(Ordering::Strict), |this| {
+                this.wrap_expression(arena, message)
+            }),
+            None => UNDEFINED_DOCUMENT,
         };
 
-        let echo_arguments = call_arguments(vec![
-            expression,
-            message,
-            self.src_path.clone().to_doc(),
-            self.line_numbers.line_number(location.start).to_doc(),
-        ]);
-        self.wrap_return(docvec!["echo", echo_arguments])
+        let echo_arguments = call_arguments(
+            arena,
+            vec![
+                expression,
+                message,
+                self.src_path.clone().to_doc(arena),
+                self.line_numbers.line_number(location.start).to_doc(arena),
+            ],
+        );
+        self.wrap_return(arena, docvec![arena, ECHO_DOCUMENT, echo_arguments])
     }
 
     pub(crate) fn constant_expression(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         context: Context,
         expression: &'a TypedConstant,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         match expression {
-            Constant::Int { value, .. } => int(value),
-            Constant::Float { value, .. } => float(value),
-            Constant::String { value, .. } => string(value),
+            Constant::Int { value, .. } => int(arena, value),
+            Constant::Float { value, .. } => float(arena, value),
+            Constant::String { value, .. } => string(arena, value),
             Constant::Tuple { elements, .. } => array(
+                arena,
                 elements
                     .iter()
-                    .map(|element| self.constant_expression(context, element)),
+                    .map(|element| self.constant_expression(arena, context, element)),
             ),
 
             Constant::List { elements, tail, .. } => {
-                self.tracker.list_used = true;
+                if tail.is_none() && elements.is_empty() {
+                    return self.empty_list();
+                }
+
                 let list = match tail {
                     // There's no tail in the list, we join all the elements and
                     // call it a day.
-                    None => list(
-                        elements
-                            .iter()
-                            .map(|element| self.constant_expression(context, element)),
-                    ),
+                    None => self.list(arena, elements.len(), elements.iter(), |this, element| {
+                        this.constant_expression(arena, context, element)
+                    }),
 
                     Some(tail) => match tail.list_elements() {
                         // There's a tail in the list whose elements are all
                         // known at compile time. In this case we replace the
                         // tail with those elements and create a single flat
                         // list.
-                        Some(tail_elements) => list(
-                            elements
-                                .iter()
-                                .chain(tail_elements)
-                                .map(|element| self.constant_expression(context, element)),
+                        Some(tail_elements) => self.list(
+                            arena,
+                            elements.len() + tail_elements.len(),
+                            elements.iter().chain(tail_elements),
+                            |this, element| this.constant_expression(arena, context, element),
                         ),
+
                         // There's a tail in the list but we can't really tell
                         // what its elements are at compile time. This means we
                         // have to prepend to this list.
-                        None => {
-                            self.tracker.prepend_used = true;
-                            let tail = self.constant_expression(context, tail);
-                            prepend(
-                                elements
-                                    .iter()
-                                    .map(|element| self.constant_expression(context, element)),
-                                tail,
-                            )
-                        }
+                        None => self.prepend(arena, elements.iter(), tail, |this, element| {
+                            this.constant_expression(arena, context, element)
+                        }),
                     },
                 };
                 match context {
-                    Context::Constant => docvec!["/* @__PURE__ */ ", list],
+                    Context::Constant => docvec![arena, PURE_JAVASCRIPT_COMMENT_DOCUMENT, list],
                     Context::Guard => list,
                 }
             }
 
             Constant::Record { type_, name, .. } if type_.is_bool() && name == "True" => {
-                "true".to_doc()
+                TRUE_LOWERCASE_DOCUMENT
             }
             Constant::Record { type_, name, .. } if type_.is_bool() && name == "False" => {
-                "false".to_doc()
+                FALSE_LOWERCASE_DOCUMENT
             }
-            Constant::Record { type_, .. } if type_.is_nil() => "undefined".to_doc(),
+            Constant::Record { type_, .. } if type_.is_nil() => UNDEFINED_DOCUMENT,
 
             Constant::Record {
                 arguments,
@@ -2124,68 +2929,110 @@ impl<'module, 'a> Generator<'module, 'a> {
                     }
                 }
 
-                // If there's no arguments and the type is a function that takes
-                // arguments then this is the constructor being referenced, not the
-                // function being called.
-                if let Some(arity) = type_.fn_arity()
-                    && arguments.is_none()
-                    && arity != 0
-                {
-                    let arity = arity as u16;
-                    return record_constructor(type_.clone(), None, name, arity, self.tracker);
+                // If there's no arguments, then this is either a constructor
+                // which takes arguments being referenced rather than called,
+                // or a variant with no fields at all.
+                if arguments.is_none() {
+                    // If the constructor is not a function that takes arguments,
+                    // it effectively has zero arity.
+                    let arity = type_.fn_arity().unwrap_or(0) as u16;
+                    return self.record_constructor(
+                        arena,
+                        type_.clone(),
+                        module.as_ref().map(|(name, _)| name.as_str()),
+                        &tag,
+                        name,
+                        arity,
+                    );
                 }
 
-                // Otherwise we're always constructing a record! Even if there's
-                // no argument list:
-                // ```gleam
-                // pub type Wibble { Wibble }
-                // pub const wibble = Wibble // <- here we're constructing the record!
-                // ```
-                //
-                // Record updates are fully expanded during type checking, so we
-                // just handle arguments
+                // Otherwise we're always constructing a record! Record updates
+                // are fully expanded during type checking, so we just need to
+                // handle the arguments here.
                 let field_values = arguments
                     .iter()
                     .flatten()
-                    .map(|argument| self.constant_expression(context, &argument.value))
+                    .map(|argument| self.constant_expression(arena, context, &argument.value))
                     .collect_vec();
 
                 let constructor = construct_record(
+                    arena,
                     module.as_ref().map(|(module, _)| module.as_str()),
                     name,
                     field_values,
                 );
                 match context {
-                    Context::Constant => docvec!["/* @__PURE__ */ ", constructor],
+                    Context::Constant => {
+                        docvec![arena, PURE_JAVASCRIPT_COMMENT_DOCUMENT, constructor]
+                    }
                     Context::Guard => constructor,
                 }
             }
             Constant::BitArray { segments, .. } => {
-                let bit_array = self.constant_bit_array(segments, context);
+                let bit_array = self.constant_bit_array(arena, segments, context);
                 match context {
-                    Context::Constant => docvec!["/* @__PURE__ */ ", bit_array],
+                    Context::Constant => {
+                        docvec![arena, PURE_JAVASCRIPT_COMMENT_DOCUMENT, bit_array]
+                    }
                     Context::Guard => bit_array,
                 }
             }
 
             Constant::Var { name, module, .. } => {
                 match (module, context) {
-                    (None, Context::Guard) => self.local_var(name).to_doc(),
-                    (None, Context::Constant) => maybe_escape_identifier(name).to_doc(),
+                    (None, Context::Guard) => self.local_var(name).to_doc(arena),
+                    (None, Context::Constant) => maybe_escape_identifier(name).to_doc(arena),
                     (Some((module, _)), _) => {
                         // JS keywords can be accessed here, but we must escape anyway
                         // as we escape when exporting such names in the first place,
                         // and the imported name has to match the exported name.
-                        docvec!["$", module, ".", maybe_escape_identifier(name)]
+                        docvec![
+                            arena,
+                            DOLLAR_DOCUMENT,
+                            module,
+                            DOT_DOCUMENT,
+                            maybe_escape_identifier(name)
+                        ]
                     }
                 }
             }
 
-            Constant::StringConcatenation { left, right, .. } => {
-                let left = self.constant_expression(context, left);
-                let right = self.constant_expression(context, right);
-                docvec![left, " + ", right]
-            }
+            Constant::BinaryOperator {
+                left,
+                right,
+                operator,
+                ..
+            } => match operator {
+                BinOp::And
+                | BinOp::Or
+                | BinOp::Eq
+                | BinOp::NotEq
+                | BinOp::LtInt
+                | BinOp::LtEqInt
+                | BinOp::LtFloat
+                | BinOp::LtEqFloat
+                | BinOp::GtEqInt
+                | BinOp::GtInt
+                | BinOp::GtEqFloat
+                | BinOp::GtFloat
+                | BinOp::AddInt
+                | BinOp::AddFloat
+                | BinOp::SubInt
+                | BinOp::SubFloat
+                | BinOp::MultInt
+                | BinOp::MultFloat
+                | BinOp::DivInt
+                | BinOp::DivFloat
+                | BinOp::RemainderInt => {
+                    unreachable!("invalid constant operator made it to code generation")
+                }
+
+                BinOp::Concatenate => {
+                    let left = self.constant_expression(arena, context, left);
+                    let right = self.constant_expression(arena, context, right);
+                    docvec![arena, left, SPACE_PLUS_SPACE_DOCUMENT, right]
+                }
+            },
 
             Constant::RecordUpdate { .. } => {
                 panic!("record updates should not reach code generation")
@@ -2201,113 +3048,230 @@ impl<'module, 'a> Generator<'module, 'a> {
 
     fn constant_bit_array(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         segments: &'a [TypedConstantBitArraySegment],
         context: Context,
-    ) -> Document<'a> {
+    ) -> Document<'a, 'doc> {
         self.tracker.bit_array_literal_used = true;
-        let segments_array = array(segments.iter().map(|segment| {
-            let value = match context {
-                Context::Constant => self.constant_expression(context, &segment.value),
-                Context::Guard => self.guard_constant_expression(&segment.value),
-            };
+        let segments_array = array(
+            arena,
+            segments.iter().filter_map(|segment| {
+                let value = match context {
+                    Context::Constant => self.constant_expression(arena, context, &segment.value),
+                    Context::Guard => self.guard_constant_expression(arena, &segment.value),
+                };
 
-            let details = self.constant_bit_array_segment_details(segment, context);
+                let details = self.constant_bit_array_segment_details(arena, segment, context);
 
-            match details.type_ {
-                BitArraySegmentType::BitArray => {
-                    if segment.size().is_some() {
-                        self.tracker.bit_array_slice_used = true;
-                        docvec!["bitArraySlice(", value, ", 0, ", details.size, ")"]
-                    } else {
-                        value
+                let document = match details.type_ {
+                    BitArraySegmentType::BitArray => {
+                        self.bit_array_segment_document(arena, segment, value, &details)
                     }
-                }
-                BitArraySegmentType::Int => match (details.size_value, segment.value.as_ref()) {
-                    (Some(size_value), Constant::Int { int_value, .. })
-                        if size_value <= SAFE_INT_SEGMENT_MAX_SIZE.into()
-                            && (&size_value % BigInt::from(8) == BigInt::ZERO) =>
-                    {
-                        let bytes = bit_array_segment_int_value_to_bytes(
-                            int_value.clone(),
-                            size_value,
-                            segment.endianness(),
-                        );
+                    BitArraySegmentType::Int => {
+                        match (details.size_value, segment.value.as_ref()) {
+                            (Some(size_value), _) if size_value <= 0.into() => return None,
 
-                        u8_slice(&bytes)
+                            (Some(size_value), Constant::Int { int_value, .. })
+                                if size_value <= SAFE_INT_SEGMENT_MAX_SIZE.into()
+                                    && (&size_value % BigInt::from(8) == BigInt::ZERO) =>
+                            {
+                                let bytes = bit_array_segment_int_value_to_bytes(
+                                    int_value.clone(),
+                                    size_value,
+                                    segment.endianness(),
+                                );
+
+                                u8_slice(arena, &bytes)
+                            }
+
+                            (Some(size_value), _) if size_value == 8.into() => value,
+
+                            _ => {
+                                self.tracker.sized_integer_segment_used = true;
+                                let size = details.size;
+                                let is_big = bool(segment.endianness().is_big());
+                                docvec![
+                                    arena,
+                                    SIZED_INT_OPEN_PAREN_DOCUMENT,
+                                    value,
+                                    COMMA_SPACE_DOCUMENT,
+                                    size,
+                                    COMMA_SPACE_DOCUMENT,
+                                    is_big,
+                                    CLOSE_PAREN_DOCUMENT
+                                ]
+                            }
+                        }
                     }
-
-                    (Some(size_value), _) if size_value == 8.into() => value,
-
-                    (Some(size_value), _) if size_value <= 0.into() => nil(),
-
-                    _ => {
-                        self.tracker.sized_integer_segment_used = true;
+                    BitArraySegmentType::Float => {
+                        self.tracker.float_bit_array_segment_used = true;
                         let size = details.size;
-                        let is_big = bool(segment.endianness().is_big());
-                        docvec!["sizedInt(", value, ", ", size, ", ", is_big, ")"]
+                        let is_big = bool(details.endianness.is_big());
+                        docvec![
+                            arena,
+                            SIZED_FLOAT_OPEN_PAREN_DOCUMENT,
+                            value,
+                            COMMA_SPACE_DOCUMENT,
+                            size,
+                            COMMA_SPACE_DOCUMENT,
+                            is_big,
+                            CLOSE_PAREN_DOCUMENT
+                        ]
                     }
-                },
-                BitArraySegmentType::Float => {
-                    self.tracker.float_bit_array_segment_used = true;
-                    let size = details.size;
-                    let is_big = bool(details.endianness.is_big());
-                    docvec!["sizedFloat(", value, ", ", size, ", ", is_big, ")"]
-                }
-                BitArraySegmentType::String(StringEncoding::Utf8) => {
-                    self.tracker.string_bit_array_segment_used = true;
-                    docvec!["stringBits(", value, ")"]
-                }
-                BitArraySegmentType::String(StringEncoding::Utf16) => {
-                    self.tracker.string_utf16_bit_array_segment_used = true;
-                    let is_big = bool(details.endianness.is_big());
-                    docvec!["stringToUtf16(", value, ", ", is_big, ")"]
-                }
-                BitArraySegmentType::String(StringEncoding::Utf32) => {
-                    self.tracker.string_utf32_bit_array_segment_used = true;
-                    let is_big = bool(details.endianness.is_big());
-                    docvec!["stringToUtf32(", value, ", ", is_big, ")"]
-                }
-                BitArraySegmentType::UtfCodepoint(StringEncoding::Utf8) => {
-                    self.tracker.codepoint_bit_array_segment_used = true;
-                    docvec!["codepointBits(", value, ")"]
-                }
-                BitArraySegmentType::UtfCodepoint(StringEncoding::Utf16) => {
-                    self.tracker.codepoint_utf16_bit_array_segment_used = true;
-                    let is_big = bool(details.endianness.is_big());
-                    docvec!["codepointToUtf16(", value, ", ", is_big, ")"]
-                }
-                BitArraySegmentType::UtfCodepoint(StringEncoding::Utf32) => {
-                    self.tracker.codepoint_utf32_bit_array_segment_used = true;
-                    let is_big = bool(details.endianness.is_big());
-                    docvec!["codepointToUtf32(", value, ", ", is_big, ")"]
-                }
-            }
-        }));
+                    BitArraySegmentType::String(StringEncoding::Utf8) => {
+                        self.tracker.string_bit_array_segment_used = true;
+                        docvec![
+                            arena,
+                            STRING_BITS_OPEN_PAREN_DOCUMENT,
+                            value,
+                            CLOSE_PAREN_DOCUMENT
+                        ]
+                    }
+                    BitArraySegmentType::String(StringEncoding::Utf16) => {
+                        self.tracker.string_utf16_bit_array_segment_used = true;
+                        let is_big = bool(details.endianness.is_big());
+                        docvec![
+                            arena,
+                            STRING_TO_UTF16_OPEN_PAREN_DOCUMENT,
+                            value,
+                            COMMA_SPACE_DOCUMENT,
+                            is_big,
+                            CLOSE_PAREN_DOCUMENT
+                        ]
+                    }
+                    BitArraySegmentType::String(StringEncoding::Utf32) => {
+                        self.tracker.string_utf32_bit_array_segment_used = true;
+                        let is_big = bool(details.endianness.is_big());
+                        docvec![
+                            arena,
+                            STRING_TO_UTF32_OPEN_PAREN_DOCUMENT,
+                            value,
+                            COMMA_SPACE_DOCUMENT,
+                            is_big,
+                            CLOSE_PAREN_DOCUMENT
+                        ]
+                    }
+                    BitArraySegmentType::UtfCodepoint(StringEncoding::Utf8) => {
+                        self.tracker.codepoint_bit_array_segment_used = true;
+                        docvec![
+                            arena,
+                            CODEPOINT_BITS_OPEN_PAREN_DOCUMENT,
+                            value,
+                            CLOSE_PAREN_DOCUMENT
+                        ]
+                    }
+                    BitArraySegmentType::UtfCodepoint(StringEncoding::Utf16) => {
+                        self.tracker.codepoint_utf16_bit_array_segment_used = true;
+                        let is_big = bool(details.endianness.is_big());
+                        docvec![
+                            arena,
+                            CODEPOINT_TO_UTF16_OPEN_PAREN_DOCUMENT,
+                            value,
+                            COMMA_SPACE_DOCUMENT,
+                            is_big,
+                            CLOSE_PAREN_DOCUMENT
+                        ]
+                    }
+                    BitArraySegmentType::UtfCodepoint(StringEncoding::Utf32) => {
+                        self.tracker.codepoint_utf32_bit_array_segment_used = true;
+                        let is_big = bool(details.endianness.is_big());
+                        docvec![
+                            arena,
+                            CODEPOINT_TO_UTF32_OPEN_PAREN_DOCUMENT,
+                            value,
+                            COMMA_SPACE_DOCUMENT,
+                            is_big,
+                            CLOSE_PAREN_DOCUMENT
+                        ]
+                    }
+                };
 
-        docvec!["toBitArray(", segments_array, ")"]
+                Some(document)
+            }),
+        );
+
+        docvec![
+            arena,
+            TO_BIT_ARRAY_OPEN_PAREN_DOCUMENT,
+            segments_array,
+            CLOSE_PAREN_DOCUMENT
+        ]
+    }
+
+    /// This produces the document for a bit array segment with bit array type.
+    /// This makes sure that the bit_array_slice function is called correctly
+    /// (if at all).
+    fn bit_array_segment_document<A, B>(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        segment: &BitArraySegment<A, B>,
+        segment_document: Document<'a, 'doc>,
+        segment_details: &BitArraySegmentDetails<'a, 'doc>,
+    ) -> Document<'a, 'doc> {
+        // If there's no explicit size, it means we have to use the whole bit
+        // array as the segment. We only need to return its value and nothing
+        // else.
+        if segment.size().is_none() {
+            return segment_document;
+        }
+
+        // Otherwise there's a size: we need to take a slice of that size from
+        // the bit array in `segment_document`.
+        self.tracker.bit_array_slice_used = true;
+        let size = match segment_details.size_value.as_ref() {
+            // The size must always be positive, so if it is a constant negative
+            // number we can immediately replace it with a 0
+            Some(size) if size.is_negative() => ZERO_DOCUMENT,
+            // If it is a positive constant we can just use that.
+            Some(_) => segment_details.size,
+            // Otherwise it could be some arbitrary expression that we need to
+            // wrap in a call to `Math.max(0, the_size)` to make sure we never
+            // pick a negative number.
+            None => {
+                docvec![
+                    arena,
+                    "Math.max(0, ",
+                    segment_details.size,
+                    CLOSE_PAREN_DOCUMENT
+                ]
+            }
+        };
+
+        docvec![
+            arena,
+            BIT_ARRAY_SLICE_OPEN_PAREN_DOCUMENT,
+            segment_document,
+            COMMA_ZERO_COMMA_SPACE,
+            size,
+            CLOSE_PAREN_DOCUMENT
+        ]
     }
 
     fn constant_bit_array_segment_details(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         segment: &'a TypedConstantBitArraySegment,
         context: Context,
-    ) -> BitArraySegmentDetails<'a> {
+    ) -> BitArraySegmentDetails<'a, 'doc> {
         let size = segment.size();
         let unit = segment.unit();
         let (size_value, size) = match size {
             Some(Constant::Int { int_value, .. }) => {
                 let size_value = int_value * unit;
-                let size = eco_format!("{}", size_value).to_doc();
+                let size = eco_format!("{size_value}").to_doc(arena);
                 (Some(size_value), size)
             }
 
             Some(size) => {
                 let mut size = match context {
-                    Context::Constant => self.constant_expression(context, size),
-                    Context::Guard => self.guard_constant_expression(size),
+                    Context::Constant => self.constant_expression(arena, context, size),
+                    Context::Guard => self.guard_constant_expression(arena, size),
                 };
                 if unit != 1 {
-                    size = size.group().append(" * ".to_doc().append(unit.to_doc()));
+                    size = size.group(arena).append(
+                        arena,
+                        SPACE_TIMES_SPACE_DOCUMENT.append(arena, unit.to_doc(arena)),
+                    );
                 }
 
                 (None, size)
@@ -2315,7 +3279,7 @@ impl<'module, 'a> Generator<'module, 'a> {
 
             None => {
                 let size_value: usize = if segment.type_.is_int() { 8 } else { 64 };
-                (Some(BigInt::from(size_value)), docvec![size_value])
+                (Some(BigInt::from(size_value)), size_value.to_doc(arena))
             }
         };
 
@@ -2329,11 +3293,19 @@ impl<'module, 'a> Generator<'module, 'a> {
         }
     }
 
-    pub(crate) fn guard(&mut self, guard: &'a TypedClauseGuard) -> Document<'a> {
+    fn guard_expression(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        guard: &'a TypedClauseGuard,
+    ) -> Document<'a, 'doc> {
         match guard {
             ClauseGuard::Invalid { .. } => unreachable!("invalid guard made it to code generation"),
 
-            ClauseGuard::Block { value, .. } => self.guard(value).surround("(", ")"),
+            ClauseGuard::Block { value, .. } => self.guard_expression(arena, value).surround(
+                arena,
+                OPEN_PAREN_DOCUMENT,
+                CLOSE_PAREN_DOCUMENT,
+            ),
 
             ClauseGuard::BinaryOperator {
                 left,
@@ -2341,121 +3313,218 @@ impl<'module, 'a> Generator<'module, 'a> {
                 operator,
                 ..
             } => {
-                let left_document = self.wrapped_guard(left);
-                let right_document = self.wrapped_guard(right);
-
                 let operator = match operator {
-                    BinOp::Eq if is_js_scalar(left.type_()) => "===",
-                    BinOp::NotEq if is_js_scalar(left.type_()) => "!==",
+                    BinOp::Eq if is_js_scalar(left.type_()) => TRIPLE_EQUAL_DOCUMENT,
+                    BinOp::NotEq if is_js_scalar(left.type_()) => {
+                        EXCLAMATION_MARK_DOUBLE_EQUAL_DOCUMENT
+                    }
                     BinOp::Eq | BinOp::NotEq => {
                         let should_be_equal = *operator == BinOp::Eq;
 
                         // Handle singleton equality optimization for guards
-                        if let Some(doc) =
-                            self.singleton_variant_guard_equality(left, right, should_be_equal)
-                        {
+                        if let Some(doc) = self.singleton_variant_guard_equality(
+                            arena,
+                            left,
+                            right,
+                            should_be_equal,
+                        ) {
                             return doc;
                         }
 
-                        if let Some(doc) =
-                            self.singleton_variant_guard_equality(right, left, should_be_equal)
-                        {
+                        if let Some(doc) = self.singleton_variant_guard_equality(
+                            arena,
+                            right,
+                            left,
+                            should_be_equal,
+                        ) {
                             return doc;
                         }
 
-                        let left_doc = self.guard(left);
-                        let right_doc = self.guard(right);
-                        return self.prelude_equal_call(should_be_equal, left_doc, right_doc);
+                        let left_doc = self.guard_expression(arena, left);
+                        let right_doc = self.guard_expression(arena, right);
+                        return self.prelude_equal_call(
+                            arena,
+                            should_be_equal,
+                            left_doc,
+                            right_doc,
+                        );
                     }
 
-                    BinOp::GtFloat | BinOp::GtInt => ">",
-                    BinOp::GtEqFloat | BinOp::GtEqInt => ">=",
-                    BinOp::LtFloat | BinOp::LtInt => "<",
-                    BinOp::LtEqFloat | BinOp::LtEqInt => "<=",
+                    BinOp::GtFloat | BinOp::GtInt => GT_INT_DOCUMENT,
+                    BinOp::GtEqFloat | BinOp::GtEqInt => GT_EQ_INT_DOCUMENT,
+                    BinOp::LtFloat | BinOp::LtInt => LT_INT_DOCUMENT,
+                    BinOp::LtEqFloat | BinOp::LtEqInt => LT_EQ_INT_DOCUMENT,
 
-                    BinOp::AddFloat | BinOp::AddInt | BinOp::Concatenate => "+",
-                    BinOp::SubFloat | BinOp::SubInt => "-",
-                    BinOp::MultFloat | BinOp::MultInt => "*",
+                    BinOp::AddFloat | BinOp::AddInt | BinOp::Concatenate => ADD_INT_DOCUMENT,
+                    BinOp::SubFloat | BinOp::SubInt => SUB_INT_DOCUMENT,
+                    BinOp::MultFloat | BinOp::MultInt => MULT_INT_DOCUMENT,
 
                     BinOp::DivFloat => {
                         self.tracker.float_division_used = true;
+
                         return docvec![
-                            "divideFloat",
-                            wrap_arguments([left_document, right_document])
+                            arena,
+                            DIVIDE_FLOAT_DOCUMENT,
+                            wrap_arguments(
+                                arena,
+                                [
+                                    self.guard_expression(arena, left),
+                                    self.guard_expression(arena, right)
+                                ]
+                            )
                         ];
                     }
 
                     BinOp::DivInt => {
                         self.tracker.int_division_used = true;
                         return docvec![
-                            "divideInt",
-                            wrap_arguments([left_document, right_document])
+                            arena,
+                            DIVIDE_INT_DOCUMENT,
+                            wrap_arguments(
+                                arena,
+                                [
+                                    self.guard_expression(arena, left),
+                                    self.guard_expression(arena, right)
+                                ]
+                            )
                         ];
                     }
 
                     BinOp::RemainderInt => {
                         self.tracker.int_remainder_used = true;
                         return docvec![
-                            "remainderInt",
-                            wrap_arguments([left_document, right_document])
+                            arena,
+                            CAMEL_CASE_REMAINDER_INT_DOCUMENT,
+                            wrap_arguments(
+                                arena,
+                                [
+                                    self.guard_expression(arena, left),
+                                    self.guard_expression(arena, right)
+                                ]
+                            )
                         ];
                     }
 
-                    BinOp::And => "&&",
-                    BinOp::Or => "||",
+                    BinOp::And => AND_DOCUMENT,
+                    BinOp::Or => OR_DOCUMENT,
                 };
 
-                docvec![left_document, " ", operator, " ", right_document]
+                let left_document = self.wrapped_guard(arena, left);
+                let right_document = self.wrapped_guard(arena, right);
+
+                docvec![
+                    arena,
+                    left_document,
+                    SPACE_DOCUMENT,
+                    operator,
+                    SPACE_DOCUMENT,
+                    right_document
+                ]
             }
 
-            ClauseGuard::Var { name, .. } => self.local_var(name).to_doc(),
+            ClauseGuard::Var { name, .. } => self.local_var(name).to_doc(arena),
 
             ClauseGuard::TupleIndex { tuple, index, .. } => {
-                docvec![self.guard(tuple,), "[", index, "]"]
+                docvec![
+                    arena,
+                    self.guard_expression(arena, tuple,),
+                    OPEN_SQUARE_DOCUMENT,
+                    *index,
+                    CLOSE_SQUARE_DOCUMENT
+                ]
             }
 
             ClauseGuard::FieldAccess {
                 label, container, ..
-            } => docvec![self.guard(container), ".", maybe_escape_property(label)],
+            } => docvec![
+                arena,
+                self.guard_expression(arena, container),
+                DOT_DOCUMENT,
+                maybe_escape_property(label)
+            ],
 
             ClauseGuard::ModuleSelect {
                 module_alias,
                 label,
                 ..
-            } => docvec!["$", module_alias, ".", label],
+            } => docvec![arena, DOLLAR_DOCUMENT, module_alias, DOT_DOCUMENT, label],
 
-            ClauseGuard::Not { expression, .. } => docvec!["!", self.guard(expression,)],
+            ClauseGuard::Not { expression, .. } => {
+                docvec![
+                    arena,
+                    EXCLAMATION_MARK_DOCUMENT,
+                    self.guard_expression(arena, expression,)
+                ]
+            }
 
-            ClauseGuard::Constant(constant) => self.guard_constant_expression(constant),
+            ClauseGuard::Constant(constant) => self.guard_constant_expression(arena, constant),
         }
     }
 
     fn singleton_variant_guard_equality(
         &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
         left: &'a TypedClauseGuard,
         right: &'a TypedClauseGuard,
         should_be_equal: bool,
-    ) -> Option<Document<'a>> {
-        if let ClauseGuard::Constant(Constant::Record {
-            record_constructor: Some(constructor),
-            module,
-            name,
-            ..
-        }) = right
-            && let ValueConstructorVariant::Record { arity: 0, .. } = constructor.variant
-        {
-            let left_doc = self.guard(left);
-            return Some(self.singleton_equal(
-                left_doc,
-                module.as_ref().map(|(module, _)| module.as_str()),
+    ) -> Option<Document<'a, 'doc>> {
+        match right {
+            ClauseGuard::Constant(Constant::Record {
+                record_constructor: Some(constructor),
+                module,
                 name,
-                should_be_equal,
-            ));
+                ..
+            }) if let ValueConstructorVariant::Record {
+                arity: 0,
+                name: variant_name,
+                ..
+            } = &constructor.variant =>
+            {
+                let left_doc = self.guard_expression(arena, left);
+                Some(self.singleton_equal(
+                    arena,
+                    left_doc,
+                    module.as_ref().map(|(module, _)| module.as_str()),
+                    name.clone(),
+                    should_be_equal,
+                    variant_name.clone(),
+                    right.type_(),
+                ))
+            }
+            ClauseGuard::Constant(Constant::List {
+                elements,
+                tail: None,
+                ..
+            }) if elements.is_empty() => {
+                let left_doc = self.guard_expression(arena, left);
+                self.tracker.list_empty_class_used = true;
+                Some(self.singleton_equal(
+                    arena,
+                    left_doc,
+                    None,
+                    "$Empty".into(),
+                    should_be_equal,
+                    "Empty".into(),
+                    right.type_(),
+                ))
+            }
+            ClauseGuard::Block { .. }
+            | ClauseGuard::BinaryOperator { .. }
+            | ClauseGuard::Not { .. }
+            | ClauseGuard::Var { .. }
+            | ClauseGuard::TupleIndex { .. }
+            | ClauseGuard::FieldAccess { .. }
+            | ClauseGuard::ModuleSelect { .. }
+            | ClauseGuard::Constant(_)
+            | ClauseGuard::Invalid { .. } => None,
         }
-        None
     }
 
-    fn wrapped_guard(&mut self, guard: &'a TypedClauseGuard) -> Document<'a> {
+    fn wrapped_guard(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        guard: &'a TypedClauseGuard,
+    ) -> Document<'a, 'doc> {
         match guard {
             ClauseGuard::Invalid { .. } => unreachable!("invalid guard made it to code generation"),
             ClauseGuard::Var { .. }
@@ -2463,35 +3532,72 @@ impl<'module, 'a> Generator<'module, 'a> {
             | ClauseGuard::Constant(_)
             | ClauseGuard::Not { .. }
             | ClauseGuard::FieldAccess { .. }
-            | ClauseGuard::Block { .. } => self.guard(guard),
+            | ClauseGuard::Block { .. } => self.guard_expression(arena, guard),
 
             ClauseGuard::BinaryOperator { .. } | ClauseGuard::ModuleSelect { .. } => {
-                docvec!["(", self.guard(guard), ")"]
+                docvec![
+                    arena,
+                    OPEN_PAREN_DOCUMENT,
+                    self.guard_expression(arena, guard),
+                    CLOSE_PAREN_DOCUMENT
+                ]
             }
         }
     }
 
-    fn guard_constant_expression(&mut self, expression: &'a TypedConstant) -> Document<'a> {
+    pub(crate) fn guard(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        guard: &'a TypedClauseGuard,
+    ) -> Document<'a, 'doc> {
+        match guard {
+            ClauseGuard::BinaryOperator {
+                operator: BinOp::Or,
+                ..
+            } => docvec![
+                arena,
+                OPEN_PAREN_DOCUMENT,
+                self.guard_expression(arena, guard),
+                CLOSE_PAREN_DOCUMENT
+            ],
+            ClauseGuard::BinaryOperator { .. }
+            | ClauseGuard::Block { .. }
+            | ClauseGuard::Not { .. }
+            | ClauseGuard::Var { .. }
+            | ClauseGuard::TupleIndex { .. }
+            | ClauseGuard::FieldAccess { .. }
+            | ClauseGuard::ModuleSelect { .. }
+            | ClauseGuard::Constant(_)
+            | ClauseGuard::Invalid { .. } => self.guard_expression(arena, guard),
+        }
+    }
+
+    fn guard_constant_expression(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        expression: &'a TypedConstant,
+    ) -> Document<'a, 'doc> {
         match expression {
             Constant::Tuple { elements, .. } => array(
+                arena,
                 elements
                     .iter()
-                    .map(|element| self.guard_constant_expression(element)),
+                    .map(|element| self.guard_constant_expression(arena, element)),
             ),
 
             Constant::Record { type_, name, .. } if type_.is_bool() && name == "True" => {
-                "true".to_doc()
+                TRUE_LOWERCASE_DOCUMENT
             }
             Constant::Record { type_, name, .. } if type_.is_bool() && name == "False" => {
-                "false".to_doc()
+                FALSE_LOWERCASE_DOCUMENT
             }
-            Constant::Record { type_, .. } if type_.is_nil() => "undefined".to_doc(),
+            Constant::Record { type_, .. } if type_.is_nil() => UNDEFINED_DOCUMENT,
 
             Constant::BitArray { segments, .. } => {
-                self.constant_bit_array(segments, Context::Guard)
+                self.constant_bit_array(arena, segments, Context::Guard)
             }
 
-            Constant::Var { name, .. } => self.local_var(name).to_doc(),
+            Constant::Var { name, .. } => self.local_var(name).to_doc(arena),
 
             Constant::Record { .. }
             | Constant::Int { .. }
@@ -2499,16 +3605,178 @@ impl<'module, 'a> Generator<'module, 'a> {
             | Constant::String { .. }
             | Constant::List { .. }
             | Constant::RecordUpdate { .. }
-            | Constant::StringConcatenation { .. }
+            | Constant::BinaryOperator { .. }
             | Constant::Todo { .. }
-            | Constant::Invalid { .. } => self.constant_expression(Context::Guard, expression),
+            | Constant::Invalid { .. } => {
+                self.constant_expression(arena, Context::Guard, expression)
+            }
         }
     }
 
-    pub fn source_map_tracker(&mut self, start_index: u32) -> Document<'a> {
-        create_cursor_position_observer(&self.source_map_builder, self.line_numbers, start_index)
+    pub fn source_map_tracker(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        start_index: u32,
+    ) -> Document<'a, 'doc> {
+        create_cursor_position_observer(
+            arena,
+            &self.source_map_builder,
+            self.line_numbers,
+            start_index,
+        )
+    }
+
+    pub(crate) fn record_constructor(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        type_: Arc<Type>,
+        qualifier: Option<&'a str>,
+        variant_name: &EcoString,
+        name: &'a EcoString,
+        arity: u16,
+    ) -> Document<'a, 'doc> {
+        if qualifier.is_none() && type_.is_result_constructor() {
+            if name == "Ok" {
+                self.tracker.ok_used = true;
+            } else if name == "Error" {
+                self.tracker.error_used = true;
+            }
+        }
+        if type_.is_bool() && name == "True" {
+            TRUE_LOWERCASE_DOCUMENT
+        } else if type_.is_bool() {
+            FALSE_LOWERCASE_DOCUMENT
+        } else if type_.is_nil() {
+            UNDEFINED_DOCUMENT
+        } else if arity == 0
+            && let Some((package, module, type_name)) = type_.named_type_name_and_package()
+        {
+            // If the variant has no fields, return the singleton constant so
+            // that all values of the variant are the same underlying reference,
+            // and are faster to compare.
+            match qualifier {
+                Some(module) => docvec![
+                    arena,
+                    DOLLAR_DOCUMENT,
+                    module,
+                    DOT_DOCUMENT,
+                    type_name,
+                    DOLLAR_DOCUMENT,
+                    name,
+                    DOLLAR_CONST_DOCUMENT
+                ],
+                None => {
+                    if module != self.module_name {
+                        let alias = if name == variant_name {
+                            None
+                        } else {
+                            Some(eco_format!("{type_name}${name}$const"))
+                        };
+                        // Since this constant is an implementation detail and not
+                        // present in Gleam code, we need to track it so that we
+                        // import it, as it doesn't appear directly in the `import`s
+                        // in the source code.
+                        _ = self.tracker.variant_constants_used.insert(
+                            TypeVariant {
+                                package,
+                                module,
+                                type_name: type_name.clone(),
+                                name: variant_name.clone(),
+                            },
+                            alias,
+                        );
+                    }
+                    docvec![
+                        arena,
+                        type_name,
+                        DOLLAR_DOCUMENT,
+                        name,
+                        DOLLAR_CONST_DOCUMENT
+                    ]
+                }
+            }
+        } else {
+            let vars = (0..arity).map(|i| eco_format!("var{i}").to_doc(arena));
+            let body = docvec![
+                arena,
+                RETURN_SPACE_DOCUMENT,
+                construct_record(arena, qualifier, name, vars.clone()),
+                SEMICOLON_DOCUMENT
+            ];
+            docvec![
+                arena,
+                docvec![
+                    arena,
+                    wrap_arguments(arena, vars),
+                    SPACE_EQUAL_ARROW_SPACE_OPEN_CURLY_DOCUMENT,
+                    BREAKABLE_SPACE_DOCUMENT,
+                    body
+                ]
+                .nest(arena, INDENT)
+                .append(arena, BREAKABLE_SPACE_DOCUMENT)
+                .group(arena),
+                CLOSE_CURLY_DOCUMENT,
+            ]
+        }
+    }
+
+    fn list<Element>(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        count: usize,
+        elements: impl DoubleEndedIterator<Item = Element>,
+        to_doc: impl Fn(&mut Self, Element) -> Document<'a, 'doc>,
+    ) -> Document<'a, 'doc> {
+        if count > MAX_PREPEND_LIST_SIZE {
+            self.tracker.to_list_used = true;
+            docvec![
+                arena,
+                TO_LIST_OPEN_PAREN_DOCUMENT,
+                array(
+                    arena,
+                    elements.into_iter().map(|element| to_doc(self, element)),
+                ),
+                CLOSE_PAREN_DOCUMENT
+            ]
+        } else {
+            self.tracker.prepend_used = true;
+            self.tracker.list_empty_const_used = true;
+            elements
+                .into_iter()
+                .map(|element| to_doc(self, element))
+                .rev()
+                .fold(
+                    DOLLAR_LIST_DOLLAR_EMPTY_DOLLAR_CONST_DOCUMENT,
+                    |tail, element| {
+                        let arguments = call_arguments(arena, [element, tail]);
+                        docvec![arena, LIST_PREPEND_DOCUMENT, arguments]
+                    },
+                )
+        }
+    }
+
+    fn prepend<Element>(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        elements: impl DoubleEndedIterator<Item = Element>,
+        tail: Element,
+        to_doc: impl Fn(&mut Self, Element) -> Document<'a, 'doc>,
+    ) -> Document<'a, 'doc> {
+        self.tracker.prepend_used = true;
+
+        let tail = to_doc(self, tail);
+        elements
+            .into_iter()
+            .map(|element| to_doc(self, element))
+            .rev()
+            .fold(tail, |tail, element| {
+                let arguments = call_arguments(arena, [element, tail]);
+                docvec![arena, LIST_PREPEND_DOCUMENT, arguments]
+            })
     }
 }
+
+const MAX_PREPEND_LIST_SIZE: usize = 10;
 
 #[derive(Clone, Copy)]
 enum AssertExpression {
@@ -2527,19 +3795,22 @@ impl AssertExpression {
     }
 }
 
-pub fn int(value: &str) -> Document<'_> {
-    eco_string_int(value.into())
+pub fn int<'a, 'doc>(arena: &'doc DocumentArena<'a, 'doc>, value: &'a str) -> Document<'a, 'doc> {
+    eco_string_int(arena, value.into())
 }
 
-pub fn eco_string_int<'a>(value: EcoString) -> Document<'a> {
+pub fn eco_string_int<'a, 'doc>(
+    arena: &'doc DocumentArena<'a, 'doc>,
+    value: EcoString,
+) -> Document<'a, 'doc> {
     let mut out = EcoString::with_capacity(value.len());
 
     if value.starts_with('-') {
         out.push('-');
     } else if value.starts_with('+') {
         out.push('+');
-    };
-    let value = value.trim_start_matches(['+', '-'].as_ref());
+    }
+    let value = value.trim_start_matches(['+', '-']);
 
     let value = if value.starts_with("0x") {
         out.push_str("0x");
@@ -2561,18 +3832,18 @@ pub fn eco_string_int<'a>(value: EcoString) -> Document<'a> {
 
     out.push_str(value);
 
-    out.to_doc()
+    out.to_doc(arena)
 }
 
-pub fn float(value: &str) -> Document<'_> {
+pub fn float<'a, 'doc>(arena: &'doc DocumentArena<'a, 'doc>, value: &'a str) -> Document<'a, 'doc> {
     let mut out = EcoString::with_capacity(value.len());
 
     if value.starts_with('-') {
         out.push('-');
     } else if value.starts_with('+') {
         out.push('+');
-    };
-    let value = value.trim_start_matches(['+', '-'].as_ref());
+    }
+    let value = value.trim_start_matches(['+', '-']);
 
     let value = value.trim_start_matches(['0', '_']);
     if value.starts_with(['.', 'e', 'E']) {
@@ -2580,22 +3851,25 @@ pub fn float(value: &str) -> Document<'_> {
     }
     out.push_str(value);
 
-    out.to_doc()
+    out.to_doc(arena)
 }
 
-pub fn float_from_value(value: f64) -> Document<'static> {
+pub fn float_from_value<'a, 'doc>(
+    arena: &'doc DocumentArena<'a, 'doc>,
+    value: f64,
+) -> Document<'a, 'doc> {
     if value.is_infinite() {
         if value.is_sign_positive() {
-            "Infinity".to_doc()
+            INFINITY_DOCUMENT
         } else {
-            "-Infinity".to_doc()
+            MINUS_INFINITY_DOCUMENT
         }
     } else if value.is_nan() {
         // NOTE: this case is probably unnecessary, as this function is only
         // invoked with `LiteralFloatValue` values, which cannot be nan.
-        "NaN".to_doc()
+        NAN_DOCUMENT
     } else {
-        value.to_doc()
+        value.to_doc(arena)
     }
 }
 
@@ -2612,9 +3886,9 @@ pub enum Context {
 }
 
 #[derive(Debug)]
-struct BitArraySegmentDetails<'a> {
+struct BitArraySegmentDetails<'a, 'doc> {
     type_: BitArraySegmentType,
-    size: Document<'a>,
+    size: Document<'a, 'doc>,
     /// The size of the bit array segment stored as a BigInt.
     /// This has a value when the segment's size is known at compile time.
     size_value: Option<BigInt>,
@@ -2665,95 +3939,91 @@ impl BitArraySegmentType {
     }
 }
 
-pub fn string<'a>(value: &'a str) -> Document<'a> {
+pub fn string<'a, 'doc>(
+    arena: &'doc DocumentArena<'a, 'doc>,
+    value: &'a str,
+) -> Document<'a, 'doc> {
     if value.contains('\n') {
         EcoString::from(value.replace('\n', r"\n"))
-            .to_doc()
-            .surround("\"", "\"")
+            .to_doc(arena)
+            .surround(arena, DOUBLE_QUOTE_DOCUMENT, DOUBLE_QUOTE_DOCUMENT)
     } else {
-        value.to_doc().surround("\"", "\"")
+        value
+            .to_doc(arena)
+            .surround(arena, DOUBLE_QUOTE_DOCUMENT, DOUBLE_QUOTE_DOCUMENT)
     }
 }
 
-pub(crate) fn array<'a, Elements: IntoIterator<Item = Document<'a>>>(
+pub(crate) fn array<'a, 'doc, Elements: IntoIterator<Item = Document<'a, 'doc>>>(
+    arena: &'doc DocumentArena<'a, 'doc>,
     elements: Elements,
-) -> Document<'a> {
-    let elements = Itertools::intersperse(elements.into_iter(), break_(",", ", ")).collect_vec();
+) -> Document<'a, 'doc> {
+    let elements = arena.join(elements, COMMA_BREAK_DOCUMENT);
     if elements.is_empty() {
         // Do not add a trailing comma since that adds an 'undefined' element
-        "[]".to_doc()
+        OPEN_CLOSE_SQUARE_DOCUMENT
     } else {
         docvec![
-            "[",
-            docvec![break_("", ""), elements].nest(INDENT),
-            break_(",", ""),
-            "]"
+            arena,
+            OPEN_SQUARE_DOCUMENT,
+            docvec![arena, EMPTY_BREAK_DOCUMENT, elements].nest(arena, INDENT),
+            TRAILING_COMMA_BREAK_DOCUMENT,
+            CLOSE_SQUARE_DOCUMENT
         ]
-        .group()
+        .group(arena)
     }
 }
 
-pub(crate) fn list<'a, I: IntoIterator<Item = Document<'a>>>(elements: I) -> Document<'a>
-where
-    I::IntoIter: DoubleEndedIterator,
-{
-    let array = array(elements);
-    docvec!["toList(", array, ")"]
-}
-
-fn prepend<'a, I: IntoIterator<Item = Document<'a>>>(
-    elements: I,
-    tail: Document<'a>,
-) -> Document<'a>
-where
-    I::IntoIter: DoubleEndedIterator + ExactSizeIterator,
-{
-    elements.into_iter().rev().fold(tail, |tail, element| {
-        let arguments = call_arguments([element, tail]);
-        docvec!["listPrepend", arguments]
-    })
-}
-
-fn call_arguments<'a, Elements: IntoIterator<Item = Document<'a>>>(
+fn call_arguments<'a, 'doc, Elements: IntoIterator<Item = Document<'a, 'doc>>>(
+    arena: &'doc DocumentArena<'a, 'doc>,
     elements: Elements,
-) -> Document<'a> {
-    let elements = Itertools::intersperse(elements.into_iter(), break_(",", ", "))
-        .collect_vec()
-        .to_doc();
+) -> Document<'a, 'doc> {
+    let elements = arena.join(elements, COMMA_BREAK_DOCUMENT);
     if elements.is_empty() {
-        return "()".to_doc();
+        return OPEN_CLOSE_PAREN_DOCUMENT;
     }
     docvec![
-        "(",
-        docvec![break_("", ""), elements].nest(INDENT),
-        break_(",", ""),
-        ")"
+        arena,
+        OPEN_PAREN_DOCUMENT,
+        docvec![arena, EMPTY_BREAK_DOCUMENT, elements].nest(arena, INDENT),
+        TRAILING_COMMA_BREAK_DOCUMENT,
+        CLOSE_PAREN_DOCUMENT
     ]
-    .group()
+    .group(arena)
 }
 
-pub(crate) fn construct_record<'a>(
+pub(crate) fn construct_record<'a, 'doc>(
+    arena: &'doc DocumentArena<'a, 'doc>,
     module: Option<&'a str>,
     name: &'a str,
-    arguments: impl IntoIterator<Item = Document<'a>>,
-) -> Document<'a> {
+    arguments: impl IntoIterator<Item = Document<'a, 'doc>>,
+) -> Document<'a, 'doc> {
     let mut any_arguments = false;
-    let arguments = join(
+    let arguments = arena.join(
         arguments.into_iter().inspect(|_| {
             any_arguments = true;
         }),
-        break_(",", ", "),
+        COMMA_BREAK_DOCUMENT,
     );
-    let arguments = docvec![break_("", ""), arguments].nest(INDENT);
+    let arguments = docvec![arena, EMPTY_BREAK_DOCUMENT, arguments].nest(arena, INDENT);
     let name = if let Some(module) = module {
-        docvec!["$", module, ".", name]
+        docvec![arena, DOLLAR_DOCUMENT, module, DOT_DOCUMENT, name]
     } else {
-        name.to_doc()
+        name.to_doc(arena)
     };
     if any_arguments {
-        docvec!["new ", name, "(", arguments, break_(",", ""), ")"].group()
+        docvec![
+            arena,
+            NEW_SPACE_DOCUMENT,
+            name,
+            OPEN_PAREN_DOCUMENT,
+            arguments,
+            TRAILING_COMMA_BREAK_DOCUMENT,
+            CLOSE_PAREN_DOCUMENT
+        ]
+        .group(arena)
     } else {
-        docvec!["new ", name, "()"]
+        docvec![arena, NEW_SPACE_DOCUMENT, name, OPEN_CLOSE_PAREN_DOCUMENT]
     }
 }
 
@@ -2822,16 +4092,6 @@ pub fn is_js_scalar(t: Arc<Type>) -> bool {
     t.is_int() || t.is_float() || t.is_bool() || t.is_nil() || t.is_string()
 }
 
-fn requires_semicolon(statement: &TypedStatement) -> bool {
-    match statement {
-        Statement::Expression(expression) => expression_requires_semicolon(expression),
-
-        Statement::Assignment(_) => false,
-        Statement::Use(_) => false,
-        Statement::Assert(_) => false,
-    }
-}
-
 fn expression_requires_semicolon(expression: &TypedExpr) -> bool {
     match expression {
         TypedExpr::Int { .. }
@@ -2850,77 +4110,41 @@ fn expression_requires_semicolon(expression: &TypedExpr) -> bool {
         | TypedExpr::NegateBool { .. }
         | TypedExpr::RecordAccess { .. }
         | TypedExpr::PositionalAccess { .. }
-        | TypedExpr::ModuleSelect { .. }
-        | TypedExpr::Block { .. } => true,
+        | TypedExpr::ModuleSelect { .. } => true,
 
         TypedExpr::Todo { .. }
         | TypedExpr::Case { .. }
         | TypedExpr::Panic { .. }
         | TypedExpr::Pipeline { .. }
         | TypedExpr::RecordUpdate { .. }
-        | TypedExpr::Invalid { .. } => false,
+        | TypedExpr::Invalid { .. }
+        | TypedExpr::Block { .. } => false,
     }
 }
 
 /// Wrap a document in an immediately invoked function expression
-fn immediately_invoked_function_expression_document(document: Document<'_>) -> Document<'_> {
+fn immediately_invoked_function_expression_document<'a, 'doc>(
+    arena: &'doc DocumentArena<'a, 'doc>,
+    document: Document<'a, 'doc>,
+) -> Document<'a, 'doc> {
     docvec![
-        docvec!["(() => {", break_("", " "), document].nest(INDENT),
-        break_("", " "),
-        "})()",
-    ]
-    .group()
-}
-
-pub(crate) fn record_constructor<'a>(
-    type_: Arc<Type>,
-    qualifier: Option<&'a str>,
-    name: &'a str,
-    arity: u16,
-    tracker: &mut UsageTracker,
-) -> Document<'a> {
-    if qualifier.is_none() && type_.is_result_constructor() {
-        if name == "Ok" {
-            tracker.ok_used = true;
-        } else if name == "Error" {
-            tracker.error_used = true;
-        }
-    }
-    if type_.is_bool() && name == "True" {
-        "true".to_doc()
-    } else if type_.is_bool() {
-        "false".to_doc()
-    } else if type_.is_nil() {
-        "undefined".to_doc()
-    } else if arity == 0 {
-        match qualifier {
-            Some(module) => docvec!["new $", module, ".", name, "()"],
-            None => docvec!["new ", name, "()"],
-        }
-    } else {
-        let vars = (0..arity).map(|i| eco_format!("var{i}").to_doc());
-        let body = docvec![
-            "return ",
-            construct_record(qualifier, name, vars.clone()),
-            ";"
-        ];
+        arena,
         docvec![
-            docvec![wrap_arguments(vars), " => {", break_("", " "), body]
-                .nest(INDENT)
-                .append(break_("", " "))
-                .group(),
-            "}",
+            arena,
+            OPEN_PAREN_OPEN_CLOSE_PAREN_EQUAL_ARROW_OPEN_CURLY_DOCUMENT,
+            BREAKABLE_SPACE_DOCUMENT,
+            document
         ]
-    }
+        .nest(arena, INDENT),
+        BREAKABLE_SPACE_DOCUMENT,
+        CLOSE_CURLY_CLOSE_PAREN_OPEN_CLOSE_PAREN_DOCUMENT,
+    ]
+    .group(arena)
 }
 
-fn u8_slice<'a>(bytes: &[u8]) -> Document<'a> {
-    let s: EcoString = bytes
-        .iter()
-        .map(u8::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
-        .into();
-
-    docvec![s]
+fn u8_slice<'a, 'doc>(arena: &'doc DocumentArena<'a, 'doc>, bytes: &[u8]) -> Document<'a, 'doc> {
+    arena.join(
+        bytes.iter().map(|byte| byte.to_doc(arena)),
+        COMMA_SPACE_DOCUMENT,
+    )
 }

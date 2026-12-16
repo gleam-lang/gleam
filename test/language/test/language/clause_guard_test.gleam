@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 The Gleam contributors
+
 import importable
 
 // Constructor functions are used rather than literals to stop the Erlang
@@ -571,5 +574,47 @@ pub fn go(x: List(Int), y: List(Int)) {
   case x {
     [_, ..x] if [1, 2, ..x] == y -> True
     _ -> False
+  }
+}
+
+pub fn or_guard_does_not_escape_its_pattern_test() {
+  let flag = false()
+  let other = true()
+
+  let value = [1, 2]
+  assert 0
+    == case value {
+      [a] if flag || other -> a
+      _ -> 0
+    }
+
+  let value = 7
+  assert 7
+    == case value {
+      a if flag || other -> a
+      _ -> 0
+    }
+}
+
+pub fn guard_binding_in_directly_matching_case_is_not_redeclared_test() {
+  let value = make_pair(1, 2)
+  case value {
+    #(_, b) if b == 2 -> b
+    #(_, b) -> b
+  }
+  let b = 5
+  assert b == 5
+}
+
+// https://github.com/gleam-lang/gleam/issues/5254
+pub fn correct_precedence_of_bool_guard_test() {
+  assert correct_precedence_of_bool_guard(Ok(1)) == "Ok"
+  assert correct_precedence_of_bool_guard(Error(Nil)) == "Error"
+}
+
+pub fn correct_precedence_of_bool_guard(x) {
+  case x {
+    Ok(_) if False || True -> "Ok"
+    _ -> "Error"
   }
 }

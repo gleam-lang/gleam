@@ -1,6 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2020 The Gleam contributors
+
 [package]
 name = "gleam-core"
-version = "1.17.0-rc1"
+version = "1.19.2"
 authors = ["Louis Pilfold <louis@lpil.uk>"]
 edition = "2024"
 license = "Apache-2.0"
@@ -21,26 +24,21 @@ dirs-next = "2"
 # SPDX license parsing
 spdx = "0"
 # Binary format de-serialization
-bincode = { version = "2", features = ["alloc", "serde"] }
+bitcode = { version = "0.6", features = ["serde"] }
 # cross platform single glob and glob set matching
 globset = { version = "0", features = ["serde1"] }
 # Checksums
-xxhash-rust = { version = "0", features = ["xxh3"] }
+xxhash-rust.workspace = true
 # Pubgrub dependency resolution algorithm
 pubgrub = "0.3"
 # Used for converting absolute path to relative path
 pathdiff = { version = "0", features = ["camino"] }
 # Memory arena using ids rather than references
 id-arena = "2"
-# Unicode grapheme traversal
-unicode-segmentation = "1.13.2"
 # Bijective (bi-directional) hashmap
 bimap = { version = "0.6.3", features = ["serde"] }
-# Parsing of arbitrary width int values
-num-bigint = { version = "0.4.6", features = ["serde"] }
-num-traits = "0.2.19"
 # Encryption
-age = { version = "0.11", features = ["armor"] }
+age = { version = "0.12", features = ["armor"] }
 radix_trie = "0.3"
 # Ensuring recursive type-checking doesn't stack overflow
 stacker = "0.1.21"
@@ -48,7 +46,13 @@ stacker = "0.1.21"
 bitvec = { version = "1", features = ["serde"] }
 # Sourcemap generation
 sourcemap = "9"
+indexmap = "2.12.1"
+# ANSI terminal output and escaping
+anstream = "1"
 
+src-span.workspace = true
+num-bigint.workspace = true
+num-traits.workspace = true
 async-trait.workspace = true
 base16.workspace = true
 camino = { workspace = true, features = ["serde1"] }
@@ -58,10 +62,12 @@ ecow = { workspace = true, features = ["serde"] }
 flate2.workspace = true
 futures.workspace = true
 hexpm = { path = "../hexpm" }
+pretty-arena = { path = "../pretty-arena" }
+erlang-generation = { path = "../erlang-generation" }
+erlang-consult = { path = "../erlang-consult" }
 http.workspace = true
-im.workspace = true
+imbl.workspace = true
 itertools.workspace = true
-lsp-server.workspace = true
 lsp-types.workspace = true
 regex.workspace = true
 serde.workspace = true
@@ -69,18 +75,17 @@ serde_json.workspace = true
 strum.workspace = true
 tar.workspace = true
 termcolor.workspace = true
-thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true
-indexmap = "2.12.1"
 vec1.workspace = true
+unicode-segmentation.workspace = true
+reqwest.workspace = true
 
 [dev-dependencies]
 pretty_assertions.workspace = true
 insta.workspace = true
 # Random value generation
-rand = "0.9"
-
-[build-dependencies]
-# Data (de)serialisation
-serde_derive = "1"
+rand = "0.10"
+# Time types
+time = "0.3"
+ignore.workspace = true

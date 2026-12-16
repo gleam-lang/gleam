@@ -1,0 +1,20 @@
+---
+source: compiler-core/src/version_bump/tests.rs
+expression: bump
+---
+-- BEFORE
+---- wibble
+pub type Wibble
+
+-- AFTER
+---- wobble
+pub type Wibble
+
+---- wibble
+
+import wobble
+pub type Wibble = wobble.Wibble
+
+-- MINOR
+
++ wobble

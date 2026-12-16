@@ -1,0 +1,11 @@
+---
+source: language-server/src/tests/action.rs
+expression: "import option.{Some}"
+---
+----- BEFORE ACTION
+import option.{Some}
+               ↑    
+
+
+----- AFTER ACTION
+import option.{}

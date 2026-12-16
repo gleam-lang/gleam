@@ -14,26 +14,27 @@ pub fn go(data) {
 
 ----- COMPILED ERLANG
 -module(my@mod).
--compile([no_auto_import, nowarn_unused_vars, nowarn_unused_function, nowarn_nomatch, inline]).
--define(FILEPATH, "project/test/my/mod.gleam").
+-compile([no_auto_import, nowarn_ignored, nowarn_unused_vars, nowarn_unused_function, nowarn_nomatch, inline]).
 -export([go/1]).
 
--file("project/test/my/mod.gleam", 4).
 -spec go(bitstring()) -> integer().
 go(Data) ->
-    Value@1 = case Data of
-        <<Value:8>> -> Value;
-        _assert_fail ->
-            erlang:error(#{gleam_error => let_assert,
-                        message => <<"Pattern match failed, no pattern matched the value."/utf8>>,
-                        file => <<?FILEPATH/utf8>>,
-                        module => <<"my/mod"/utf8>>,
-                        function => <<"go"/utf8>>,
-                        line => 5,
-                        value => _assert_fail,
-                        start => 35,
-                        'end' => 84,
-                        pattern_start => 46,
-                        pattern_end => 77})
-    end,
-    Value@1.
+    case Data of
+        <<Value:8>> ->
+            Value;
+
+        _value ->
+            erlang:error(#{
+                gleam_error => let_assert,
+                message => ~"Pattern match failed, no pattern matched the value.",
+                file => ~"project/test/my/mod.gleam",
+                module => ~"my/mod",
+                function => ~"go",
+                line => 5,
+                value => _value,
+                start => 35,
+                'end' => 84,
+                pattern_start => 46,
+                pattern_end => 77
+            })
+    end.

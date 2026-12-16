@@ -1,0 +1,21 @@
+---
+source: language-server/src/tests/action.rs
+expression: "\npub fn main() {\n  wibble(woo(waa)).1\n}\n\nfn wibble(_) -> #(_, _) {}\n"
+---
+----- BEFORE ACTION
+
+pub fn main() {
+  wibble(woo(waa)).1
+             ↑      
+}
+
+fn wibble(_) -> #(_, _) {}
+
+
+----- AFTER ACTION
+
+pub fn main() {
+  wibble(waa |> woo).1
+}
+
+fn wibble(_) -> #(_, _) {}

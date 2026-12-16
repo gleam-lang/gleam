@@ -1,0 +1,8 @@
+---
+source: compiler-cli/src/publish.rs
+expression: result.unwrap_err().pretty_string()
+---
+error: Unpublished dependencies
+
+The package cannot be published to Hex because dependency `provided` is not
+a Hex dependency.

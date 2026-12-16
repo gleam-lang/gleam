@@ -1,4 +1,9 @@
-use lsp_types::{Contents, Hover, HoverParams, MarkedString, Position, Range};
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2023 The Gleam contributors
+
+use lsp_types::{
+    Contents, Hover, HoverParams, MarkedString, Position, Range, WorkDoneProgressParams,
+};
 
 use super::*;
 
@@ -6,7 +11,7 @@ fn hover(tester: TestProject<'_>, position: Position) -> Option<Hover> {
     tester.at(position, |engine, param, _| {
         let params = HoverParams {
             text_document_position_params: param,
-            work_done_progress_params: Default::default(),
+            work_done_progress_params: WorkDoneProgressParams::default(),
         };
         let response = engine.hover(params);
 
@@ -70,7 +75,7 @@ fn pretty_hover_contents(contents: Contents) -> String {
 fn pretty_marked_string(marked_string: MarkedString) -> String {
     match marked_string {
         MarkedString::String(string) => string,
-        #[allow(deprecated)]
+        #[expect(deprecated)]
         MarkedString::MarkedStringWithLanguage(lsp_types::MarkedStringWithLanguage {
             language,
             value,
@@ -302,7 +307,7 @@ fn main() {
 
 #[test]
 fn hover_external_imported_function_nested_module() {
-    // Example of HexDocs link with nested modules: https://hexdocs.pm/lustre/lustre/element/svg.html
+    // Example of HexDocs link with nested modules: https://lustre.hexdocs.pm/lustre/element/svg.html
     let code = "
 import my/nested/example_module
 fn main() {

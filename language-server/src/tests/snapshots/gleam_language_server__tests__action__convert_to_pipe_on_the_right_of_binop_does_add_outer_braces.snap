@@ -1,0 +1,17 @@
+---
+source: language-server/src/tests/action.rs
+expression: "\npub fn main() {\n  \"hello, \" <> wibble(waa)\n}\n"
+---
+----- BEFORE ACTION
+
+pub fn main() {
+  "hello, " <> wibble(waa)
+               ↑          
+}
+
+
+----- AFTER ACTION
+
+pub fn main() {
+  "hello, " <> { waa |> wibble }
+}

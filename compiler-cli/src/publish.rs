@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Gleam contributors
+
 use camino::{Utf8Path, Utf8PathBuf};
 use ecow::EcoString;
 use flate2::{Compression, write::GzEncoder};
@@ -5,33 +8,36 @@ use gleam_core::{
     Error, Result,
     analyse::TargetSupport,
     ast::{CallArg, Statement, TypedExpr, TypedFunction},
-    build::{Codegen, Compile, Mode, Options, Package, Target},
+    build::{Codegen, Compile, ErlangOutput, Mode, Options, Package, Target},
     config::{GleamVersion, PackageConfig, SpdxLicense},
+    dependency::PackageFetcher as _,
     docs::{Dependency, DependencyKind, DocContext},
-    error::{InvalidReadmeReason, SmallVersion, wrap},
+    error::{FileIoCause, InvalidReadmeReason, SmallVersion, wrap},
     hex,
+    io::HttpClient as _,
     manifest::ManifestPackageSource,
     paths::{self, ProjectPaths},
     requirement::Requirement,
-    type_,
+    type_::ModuleInterface,
+    version_bump::{VersionBump, VersionChanges, detect_changes, show_diffs},
 };
 use hexpm::version::{Range, Version};
 use itertools::Itertools;
 use sha2::Digest;
 use std::{collections::HashMap, io::Write};
 
-use crate::{build, cli, docs, fs, http::HttpClient, new::default_readme};
+use crate::{
+    build, cli, dependencies::HttpPackageFetcher, docs, fs, http::HttpClient, new::default_readme,
+};
 
 const CORE_TEAM_PUBLISH_PASSWORD: &str = "Trans rights are human rights";
 
 pub fn command(paths: &ProjectPaths, replace: bool, i_am_sure: bool) -> Result<()> {
     let mut config = crate::config::root_config(paths)?;
 
-    let should_publish = check_for_gleam_prefix(&config)?
-        && check_for_version_zero(&config)?
-        && check_repo_url(&config, i_am_sure)?;
-
+    let should_publish = check_for_gleam_prefix(&config)? && check_repo_url(&config, i_am_sure)?;
     check_for_invalid_readme(&config, paths)?;
+    check_for_version_zero(&config)?;
 
     if !should_publish {
         println!("Not publishing.");
@@ -47,6 +53,10 @@ pub fn command(paths: &ProjectPaths, replace: bool, i_am_sure: bool) -> Result<(
         dependencies,
     } = do_build_hex_tarball(paths, &mut config)?;
 
+    let runtime = tokio::runtime::Runtime::new().expect("Unable to start Tokio async runtime");
+    let http = HttpClient::new();
+    let hex_config = hexpm::Config::new();
+
     check_for_name_squatting(&compile_result)?;
     check_for_multiple_top_level_modules(&compile_result, i_am_sure)?;
     check_for_default_main(&compile_result)?;
@@ -60,6 +70,11 @@ pub fn command(paths: &ProjectPaths, replace: bool, i_am_sure: bool) -> Result<(
         DocContext::HexPublish,
         &cached_modules,
     )?)?;
+
+    if !check_version_changes(&config, cached_modules, &runtime, &hex_config, &http)? {
+        println!("Not publishing.");
+        return Ok(());
+    }
 
     // Ask user if this is correct
     if !generated_files_added.is_empty() {
@@ -81,9 +96,6 @@ pub fn command(paths: &ProjectPaths, replace: bool, i_am_sure: bool) -> Result<(
         return Ok(());
     }
 
-    let runtime = tokio::runtime::Runtime::new().expect("Unable to start Tokio async runtime");
-    let http = HttpClient::new();
-    let hex_config = hexpm::Config::new();
     let credentials = crate::hex::HexAuthentication::new(&runtime, &http, hex_config.clone())
         .get_or_create_api_credentials()?;
     let credentials = crate::hex::write_credentials(&credentials)?;
@@ -111,7 +123,7 @@ pub fn command(paths: &ProjectPaths, replace: bool, i_am_sure: bool) -> Result<(
     cli::print_published("package and documentation");
     println!(
         "\nView your package at https://hex.pm/packages/{}",
-        &config.name
+        config.name
     );
 
     // Prompt the user to make a git tag if they have not.
@@ -127,13 +139,13 @@ pub fn command(paths: &ProjectPaths, replace: bool, i_am_sure: bool) -> Result<(
         if !tag_exists {
             println!(
                 "
-    Please push a git tag for this release so source code links in the
-    HTML documentation will work:
+Please push a git tag for this release so source code links in the
+HTML documentation will work:
 
-        git tag {tag_name}
-        git push origin {tag_name}
-    "
-            )
+    git tag {tag_name}
+    git push origin {tag_name}
+"
+            );
         }
     }
     Ok(())
@@ -151,8 +163,9 @@ fn check_for_invalid_readme(config: &PackageConfig, paths: &ProjectPaths) -> Res
 
     let project_readme = match fs::read(paths.readme()) {
         Err(Error::FileIo {
-            err: Some(message), ..
-        }) if message.contains("No such file or directory") => {
+            cause: FileIoCause::NotFound,
+            ..
+        }) => {
             return Err(Error::CannotPublishWithInvalidReadme {
                 reason: InvalidReadmeReason::Missing,
             });
@@ -259,7 +272,7 @@ fn is_default_main(main: &TypedFunction, package_name: &EcoString) -> bool {
                     value: TypedExpr::String { value, .. },
                     ..
                 }) => {
-                    let default_argument = format!("Hello from {}!", &package_name);
+                    let default_argument = format!("Hello from {}!", package_name);
                     value == &default_argument
                 }
                 _ => false,
@@ -327,7 +340,9 @@ fn check_repo_url(config: &PackageConfig, i_am_sure: bool) -> Result<bool, Error
     let url = repo.url();
 
     let runtime = tokio::runtime::Runtime::new().expect("Unable to start Tokio async runtime");
-    let response = runtime.block_on(reqwest::get(&url)).map_err(Error::http)?;
+    let response = runtime
+        .block_on(reqwest::get(&url))
+        .map_err(Error::http_reqwest_error)?;
 
     if response.status().is_success() {
         return Ok(true);
@@ -336,7 +351,7 @@ fn check_repo_url(config: &PackageConfig, i_am_sure: bool) -> Result<bool, Error
     println!(
         "The repository configuration in your `gleam.toml` file does not appear to be
 valid, {} returned status {}",
-        &url,
+        url,
         response.status()
     );
     let should_publish = i_am_sure || cli::confirm("\nDo you wish to continue?")?;
@@ -345,26 +360,151 @@ valid, {} returned status {}",
 }
 
 /// Ask for confirmation if the package name if a v0.x.x version
-fn check_for_version_zero(config: &PackageConfig) -> Result<bool, Error> {
-    if config.version.major != 0 {
+fn check_for_version_zero(config: &PackageConfig) -> Result<(), Error> {
+    if config.version.major == 0 {
+        Err(Error::CannotPublishV0)
+    } else {
+        Ok(())
+    }
+}
+
+/// Checks that the changes in this version match up with the bump in version
+/// number (major, minor, or patch)
+fn check_version_changes(
+    config: &PackageConfig,
+    modules: imbl::HashMap<EcoString, ModuleInterface>,
+    runtime: &tokio::runtime::Runtime,
+    hex_config: &hexpm::Config,
+    http: &HttpClient,
+) -> Result<bool, Error> {
+    // v0 means there are no semver rules so breaking changes are allowed with
+    // any release; we discourage publishing v0 packages but that code is handled
+    // elsewhere so we don't need to worry about it here.
+    if config.version.major == 0 {
         return Ok(true);
     }
 
-    println!(
-        "You are about to publish a release that is below version 1.0.0.
+    // Pre-release versions allow arbitrary breaking changes, so there's nothing
+    // to check here.
+    if config.version.is_pre() {
+        return Ok(true);
+    }
 
-Semantic versioning doesn't apply to version 0.x.x releases, so your
-users will not be protected from breaking changes. This can result
-in a poor user experience where packages can break unexpectedly with
-updates that would normally be safe.
+    let package_fetcher = HttpPackageFetcher::new(runtime.handle().clone());
+    let Ok(hex_package) = package_fetcher.get_package(&config.name) else {
+        // If the package is not found on Hex, we are publishing the first version
+        // so there's nothing to compare with.
+        return Ok(true);
+    };
+    let current_version = &config.version;
 
-If your package is not ready to be used in production it should not
-be published.
-\n"
+    // Find the latest non-pre-release version which is less than this one, i.e.
+    // the version that this is updating.
+    let Some(previous_version) = previous_version(
+        current_version,
+        hex_package
+            .releases
+            .iter()
+            .map(|release| &release.version)
+            .collect(),
+    ) else {
+        // The package has no versions or only pre-release versions, which means
+        // there's nothing to compare to. Versions can have breaking changes compared
+        // to pre-releases, so we shouldn't compare those here.
+        return Ok(true);
+    };
+
+    let version_bump = version_difference(previous_version, current_version);
+
+    let request = hexpm::repository_get_package_interface_request(
+        &config.name,
+        &previous_version.to_string(),
+        None,
+        hex_config,
     );
-    let should_publish = cli::confirm_with_text("I am not using semantic versioning")?;
+
+    let response = runtime.handle().block_on(http.send(request))?;
+
+    let package_interface =
+        hexpm::repository_get_package_interface_response(response).map_err(Error::hex)?;
+
+    let Ok(parsed) = serde_json::from_str(&package_interface) else {
+        // If the package interface is invalid or missing (as may be the case for
+        // packages published before v1), we can't do any comparison so we have
+        // to assume that the user is making the correct bump.
+        return Ok(true);
+    };
+
+    // Only pass in modules which are part of the public API of the current package.
+    let modules = modules
+        .into_iter()
+        .filter(|(_, module)| module.package == config.name && !module.is_internal)
+        .collect();
+
+    let api_changes = detect_changes(&parsed, &modules);
+    let api_bump = api_changes.bump();
+
+    let bump_is_sufficient = version_bump >= api_bump;
+
+    if bump_is_sufficient {
+        return Ok(true);
+    }
+
+    let suggested_version = apply_bump(previous_version, api_bump);
+
+    let diffs = match api_changes {
+        VersionChanges::Major(changed) => show_diffs(changed, &parsed, &modules),
+        VersionChanges::Minor(changed) => show_diffs(changed, &parsed, &modules),
+        VersionChanges::Patch => EcoString::new(),
+    };
+
+    println!(
+        "You are about to publish a release which makes a {} version bump.
+
+Based on changes to the public API in this version, this should be a {} version
+bump instead, meaning the next version should be v{}. Unless you have a very
+good reason, you should follow semantic versioning for your package.
+
+Changes:\n\n{}",
+        version_bump.to_string(),
+        api_bump.to_string(),
+        suggested_version,
+        diffs,
+    );
+
+    let should_publish =
+        cli::confirm_with_text("I have a good reason to not use semantic versioning")?;
     println!();
     Ok(should_publish)
+}
+
+/// Finds the most recent version which is before the current one.
+fn previous_version<'a>(
+    current_version: &Version,
+    versions: Vec<&'a Version>,
+) -> Option<&'a Version> {
+    versions
+        .into_iter()
+        .filter(|version| !version.is_pre() && *version < current_version)
+        .max()
+}
+
+fn apply_bump(version: &Version, bump: VersionBump) -> Version {
+    match bump {
+        VersionBump::Major => Version::new(version.major + 1, 0, 0),
+        VersionBump::Minor => Version::new(version.major, version.minor + 1, 0),
+        VersionBump::Patch => Version::new(version.major, version.minor, version.patch + 1),
+    }
+}
+
+fn version_difference(previous_version: &Version, current_version: &Version) -> VersionBump {
+    if previous_version.major != current_version.major {
+        VersionBump::Major
+    } else if previous_version.minor != current_version.minor {
+        VersionBump::Minor
+    } else {
+        VersionBump::Patch
+    }
 }
 
 /// Ask for confirmation if the package name if `gleam_*`
@@ -389,7 +529,7 @@ the maintainers listed on https://hex.pm/.
 
 struct Tarball {
     compile_result: Package,
-    cached_modules: im::HashMap<EcoString, type_::ModuleInterface>,
+    cached_modules: imbl::HashMap<EcoString, ModuleInterface>,
     data: Vec<u8>,
     src_files_added: Vec<Utf8PathBuf>,
     generated_files_added: Vec<(Utf8PathBuf, String)>,
@@ -450,6 +590,7 @@ fn do_build_hex_tarball(paths: &ProjectPaths, config: &mut PackageConfig) -> Res
             codegen: Codegen::All,
             compile: Compile::All,
             no_print_progress: false,
+            erlang_output: ErlangOutput::Textual,
         },
         manifest,
     )?;
@@ -491,7 +632,7 @@ fn do_build_hex_tarball(paths: &ProjectPaths, config: &mut PackageConfig) -> Res
     for module in built.root_package.modules.iter() {
         if module.ast.type_info.contains_todo() {
             modules_containing_todo.push(module.name.clone());
-        } else if module.ast.type_info.contains_echo {
+        } else if !module.ast.type_info.references.echo_usages.is_empty() {
             modules_containing_echo.push(module.name.clone());
         }
     }
@@ -544,7 +685,7 @@ fn do_build_hex_tarball(paths: &ProjectPaths, config: &mut PackageConfig) -> Res
         Target::JavaScript => vec![],
     };
     let src_files = project_files(Utf8Path::new(""))?;
-    let contents_tar_gz = contents_tarball(&src_files, &generated_files)?;
+    let contents_tar_gz = contents_tarball(paths, &src_files, &generated_files)?;
     let version = "3";
     let metadata = metadata_config(
         &built.root_package.config,
@@ -565,10 +706,10 @@ fn do_build_hex_tarball(paths: &ProjectPaths, config: &mut PackageConfig) -> Res
     let mut tarball = Vec::new();
     {
         let mut tarball = tar::Builder::new(&mut tarball);
-        add_to_tar(&mut tarball, "VERSION", version.as_bytes())?;
-        add_to_tar(&mut tarball, "metadata.config", metadata.as_bytes())?;
-        add_to_tar(&mut tarball, "contents.tar.gz", contents_tar_gz.as_slice())?;
-        add_to_tar(&mut tarball, "CHECKSUM", checksum.as_bytes())?;
+        add_to_tar_from_memory(&mut tarball, "VERSION", version.as_bytes())?;
+        add_to_tar_from_memory(&mut tarball, "metadata.config", metadata.as_bytes())?;
+        add_to_tar_from_memory(&mut tarball, "contents.tar.gz", contents_tar_gz.as_slice())?;
+        add_to_tar_from_memory(&mut tarball, "CHECKSUM", checksum.as_bytes())?;
         tarball.finish().map_err(Error::finish_tar)?;
     }
     tracing::info!("Generated package Hex release tarball");
@@ -648,6 +789,7 @@ fn metadata_config<'a>(
 }
 
 fn contents_tarball(
+    paths: &ProjectPaths,
     files: &[Utf8PathBuf],
     data_files: &[(Utf8PathBuf, String)],
 ) -> Result<Vec<u8>, Error> {
@@ -656,10 +798,10 @@ fn contents_tarball(
         let mut tarball =
             tar::Builder::new(GzEncoder::new(&mut contents_tar_gz, Compression::default()));
         for path in files {
-            add_path_to_tar(&mut tarball, path)?;
+            add_to_tar_from_file_system(&mut tarball, paths, path)?;
         }
         for (path, contents) in data_files {
-            add_to_tar(&mut tarball, path, contents.as_bytes())?;
+            add_to_tar_from_memory(&mut tarball, path, contents.as_bytes())?;
         }
         tarball.finish().map_err(Error::finish_tar)?;
     }
@@ -673,7 +815,7 @@ fn project_files(base_path: &Utf8Path) -> Result<Vec<Utf8PathBuf>> {
         .chain(fs::native_files(&src))
         .collect();
     let private = base_path.join(Utf8Path::new("priv"));
-    let mut private_files: Vec<Utf8PathBuf> = fs::private_files(&private).collect();
+    let mut private_files: Vec<Utf8PathBuf> = fs::priv_directory_files(&private).collect();
     files.append(&mut private_files);
     let mut add = |path| {
         let path = base_path.join(path);
@@ -719,7 +861,7 @@ fn generated_erlang_files(
             continue;
         }
 
-        let name = module.compiled_erlang_path();
+        let name = module.compiled_textual_erlang_path();
         files.push((tar_src.join(&name), fs::read(build.join(name))?));
     }
 
@@ -732,39 +874,112 @@ fn generated_erlang_files(
     }
 
     // src/package.app.src file
-    let app = format!("{}.app", &package.config.name);
-    let appsrc = format!("{}.src", &app);
+    let app = format!("{}.app", package.config.name);
+    let appsrc = format!("{}.src", app);
     files.push((tar_src.join(appsrc), fs::read(ebin.join(app))?));
 
     Ok(files)
 }
 
-fn add_to_tar<P, W>(tarball: &mut tar::Builder<W>, path: P, data: &[u8]) -> Result<()>
+fn add_to_tar_from_memory<P, W>(tarball: &mut tar::Builder<W>, path: P, data: &[u8]) -> Result<()>
 where
     P: AsRef<Utf8Path>,
     W: Write,
 {
     let path = path.as_ref();
-    tracing::info!(file=?path, "Adding file to tarball");
+    tracing::info!(file=?path, "Adding in memory file to tarball");
+
     let mut header = tar::Header::new_gnu();
     header.set_mode(0o600);
     header.set_size(data.len() as u64);
     header.set_cksum();
     tarball
         .append_data(&mut header, path, data)
-        .map_err(|e| Error::add_tar(path, e))
+        .map_err(|error| Error::add_tar(path, error))
 }
 
-fn add_path_to_tar<P, W>(tarball: &mut tar::Builder<W>, path: P) -> Result<()>
+fn add_to_tar_from_file_system<P, W>(
+    tarball: &mut tar::Builder<W>,
+    paths: &ProjectPaths,
+    path: P,
+) -> Result<()>
 where
     P: AsRef<Utf8Path>,
     W: Write,
 {
     let path = path.as_ref();
-    tracing::info!(file=?path, "Adding file to tarball");
+    tracing::info!(file=?&path, "Adding file system file to tarball");
+
+    let path = fs::canonicalise(path)?;
+    let root = fs::canonicalise(paths.root())?;
+
+    let Ok(relative_path) = path.strip_prefix(&root) else {
+        return Err(Error::TarPathOutsideOfProjectRoot { path });
+    };
+
     tarball
-        .append_path(path)
-        .map_err(|e| Error::add_tar(path, e))
+        .append_path_with_name(&path, relative_path)
+        .map_err(|error| Error::add_tar(relative_path, error))
+}
+
+#[test]
+fn add_to_tar_symlink_rejection_test() {
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let path = std::fs::canonicalize(tmp_dir.path()).unwrap();
+    let path = Utf8Path::from_path(&path).expect("Non Utf-8 Path");
+    let root = path.join("package");
+    fs::mkdir(&root).expect("Create directory");
+    let paths = ProjectPaths::new(root);
+    let mut contents_tar_gz = Vec::new();
+    let mut tarball = tar::Builder::new(&mut contents_tar_gz);
+
+    // This file is outside the root of the project, so it should
+    // not be possible to add it to the tar archive.
+    let outside_path = path.join("outside.txt");
+    std::fs::write(&outside_path, "Hello").unwrap();
+    match add_to_tar_from_file_system(&mut tarball, &paths, &outside_path).unwrap_err() {
+        Error::TarPathOutsideOfProjectRoot { path } => assert_eq!(path, outside_path),
+        other => panic!("Unexpected error {other:?}"),
+    }
+}
+
+#[test]
+fn add_to_tar_accepts_file_inside_project_test() {
+    let tmp_dir = tempfile::tempdir().unwrap();
+    let root = Utf8Path::from_path(tmp_dir.path())
+        .expect("Non Utf-8 Path")
+        .join("package");
+    let paths = ProjectPaths::new(root.clone());
+
+    let source_path = root.join("src").join("package.gleam");
+    fs::write(&source_path, "pub fn main() { 1 }").expect("Write file");
+
+    let mut contents_tar = Vec::new();
+    let mut tarball = tar::Builder::new(&mut contents_tar);
+    add_to_tar_from_file_system(&mut tarball, &paths, &source_path).unwrap();
+    tarball.finish().unwrap();
+    drop(tarball);
+
+    let mut archive = tar::Archive::new(contents_tar.as_slice());
+    let entries = archive
+        .entries()
+        .unwrap()
+        .map(|entry| {
+            let entry = entry.unwrap();
+            let path = Utf8PathBuf::from_path_buf(entry.path().unwrap().into_owned())
+                .expect("Non UTF-8 Path");
+            let contents = std::io::read_to_string(entry).unwrap();
+            (path, contents)
+        })
+        .collect_vec();
+
+    assert_eq!(
+        entries,
+        vec![(
+            Utf8PathBuf::from("src/package.gleam"),
+            "pub fn main() { 1 }".into()
+        )]
+    );
 }
 
 #[derive(Debug, Clone)]
@@ -792,7 +1007,13 @@ impl ReleaseMetadata<'_> {
             )
         }
         fn file(name: impl AsRef<Utf8Path>) -> String {
-            format!("\n  <<\"{name}\"/utf8>>", name = name.as_ref())
+            // Package paths must use `/` separators regardless of the platform
+            // the package was built on. Erlang treats `\` as an escape
+            // character inside a string literal, so native Windows separators
+            // would either silently corrupt the paths or stop other tools from
+            // parsing the metadata at all.
+            let name = name.as_ref().components().map(|c| c.as_str()).join("/");
+            format!("\n  <<\"{name}\"/utf8>>")
         }
 
         format!(
@@ -871,19 +1092,20 @@ fn release_metadata_as_erlang() {
     let github = "https://github.com/lpil/myapp".parse().unwrap();
     let req1 = Range::new("~> 1.2.3 or >= 5.0.0".into()).unwrap();
     let req2 = Range::new("~> 1.2".into()).unwrap();
+    let src = Utf8Path::new("src");
     let meta = ReleaseMetadata {
         name: "myapp",
         version: &version,
         description: "description goes here 🌈",
         source_files: &[
             Utf8PathBuf::from("gleam.toml"),
-            Utf8PathBuf::from("src/thingy.gleam"),
-            Utf8PathBuf::from("src/whatever.gleam"),
+            src.join("thingy.gleam"),
+            src.join("whatever.gleam"),
         ],
         generated_files: &[
-            (Utf8PathBuf::from("src/myapp.app"), "".into()),
-            (Utf8PathBuf::from("src/thingy.erl"), "".into()),
-            (Utf8PathBuf::from("src/whatever.erl"), "".into()),
+            (src.join("myapp.app"), "".into()),
+            (src.join("thingy.erl"), "".into()),
+            (src.join("whatever.erl"), "".into()),
         ],
         licenses: &licences,
         links: vec![("homepage", homepage), ("github", github)],
@@ -906,8 +1128,9 @@ fn release_metadata_as_erlang() {
         ],
         build_tools: vec!["gleam", "rebar3"],
     };
+    let erlang = meta.as_erlang();
     assert_eq!(
-        meta.as_erlang(),
+        erlang,
         r#"{<<"name">>, <<"myapp"/utf8>>}.
 {<<"app">>, <<"myapp"/utf8>>}.
 {<<"version">>, <<"1.2.3"/utf8>>}.
@@ -946,19 +1169,44 @@ fn release_metadata_as_erlang() {
 "#
         .to_string()
     );
+    let terms = erlang_consult::read_all(erlang.as_bytes()).unwrap();
+    assert!(terms.contains(&erlang_consult::Term::Tuple(vec![
+        erlang_consult::Term::Binary(b"app".to_vec()),
+        erlang_consult::Term::Binary(b"myapp".to_vec()),
+    ])));
+    assert!(terms.contains(&erlang_consult::Term::Tuple(vec![
+        erlang_consult::Term::Binary(b"build_tools".to_vec()),
+        erlang_consult::Term::List(vec![
+            erlang_consult::Term::Binary(b"gleam".to_vec()),
+            erlang_consult::Term::Binary(b"rebar3".to_vec()),
+        ]),
+    ])));
 }
 
 #[test]
 fn prevent_publish_local_dependency() {
     let config = PackageConfig {
         dependencies: [("provided".into(), Requirement::path("./path/to/package"))].into(),
-        ..Default::default()
+        ..PackageConfig::default()
     };
     assert_eq!(
         metadata_config(&config, &HashMap::new(), &[], &[]),
         Err(Error::PublishNonHexDependencies {
             package: "provided".into()
         })
+    );
+}
+
+#[test]
+fn prevent_publish_local_dependency_error_message() {
+    let config = PackageConfig {
+        dependencies: [("provided".into(), Requirement::path("./path/to/package"))].into(),
+        ..PackageConfig::default()
+    };
+    let result = metadata_config(&config, &HashMap::new(), &[], &[]);
+    insta::assert_snapshot!(
+        insta::internals::AutoName,
+        result.unwrap_err().pretty_string()
     );
 }
 
@@ -970,13 +1218,30 @@ fn prevent_publish_git_dependency() {
             Requirement::git("https://github.com/gleam-lang/gleam.git", "da6e917"),
         )]
         .into(),
-        ..Default::default()
+        ..PackageConfig::default()
     };
     assert_eq!(
         metadata_config(&config, &HashMap::new(), &[], &[]),
         Err(Error::PublishNonHexDependencies {
             package: "provided".into()
         })
+    );
+}
+
+#[test]
+fn prevent_publish_git_dependency_error_message() {
+    let config = PackageConfig {
+        dependencies: [(
+            "provided".into(),
+            Requirement::git("https://github.com/gleam-lang/gleam.git", "da6e917"),
+        )]
+        .into(),
+        ..PackageConfig::default()
+    };
+    let result = metadata_config(&config, &HashMap::new(), &[], &[]);
+    insta::assert_snapshot!(
+        insta::internals::AutoName,
+        result.unwrap_err().pretty_string()
     );
 }
 
@@ -1166,4 +1431,101 @@ fn find_missing_git_repo_root_at_lower_level() {
 
     let repository_root = fs::get_git_repository_root(current_path);
     assert!(repository_root.is_none());
+}
+
+#[test]
+fn previous_version_is_patch() {
+    assert_eq!(
+        previous_version(
+            &Version::new(1, 2, 2),
+            vec![
+                &Version::new(1, 0, 0),
+                &Version::new(1, 1, 0),
+                &Version::new(1, 2, 0),
+                &Version::new(1, 2, 1),
+                &Version::new(1, 3, 0)
+            ]
+        ),
+        Some(&Version::new(1, 2, 1))
+    );
+}
+
+#[test]
+fn previous_version_is_minor() {
+    assert_eq!(
+        previous_version(
+            &Version::new(1, 3, 0),
+            vec![
+                &Version::new(1, 0, 0),
+                &Version::new(1, 1, 0),
+                &Version::new(1, 2, 0),
+                &Version::new(1, 2, 1),
+            ]
+        ),
+        Some(&Version::new(1, 2, 1))
+    );
+}
+
+#[test]
+fn previous_version_is_major() {
+    assert_eq!(
+        previous_version(
+            &Version::new(2, 0, 0),
+            vec![
+                &Version::new(1, 0, 0),
+                &Version::new(1, 1, 0),
+                &Version::new(1, 2, 0),
+                &Version::new(1, 2, 1),
+            ]
+        ),
+        Some(&Version::new(1, 2, 1))
+    );
+}
+
+#[test]
+fn apply_patch_bump() {
+    assert_eq!(
+        apply_bump(&Version::new(1, 2, 1), VersionBump::Patch),
+        Version::new(1, 2, 2)
+    );
+}
+
+#[test]
+fn apply_minor_bump() {
+    assert_eq!(
+        apply_bump(&Version::new(1, 2, 1), VersionBump::Minor),
+        Version::new(1, 3, 0)
+    );
+}
+
+#[test]
+fn apply_major_bump() {
+    assert_eq!(
+        apply_bump(&Version::new(1, 2, 1), VersionBump::Major),
+        Version::new(2, 0, 0)
+    );
+}
+
+#[test]
+fn patch_version_difference() {
+    assert_eq!(
+        version_difference(&Version::new(1, 2, 1), &Version::new(1, 2, 2)),
+        VersionBump::Patch,
+    )
+}
+
+#[test]
+fn minor_version_difference() {
+    assert_eq!(
+        version_difference(&Version::new(1, 2, 1), &Version::new(1, 3, 2)),
+        VersionBump::Minor,
+    )
+}
+
+#[test]
+fn major_version_difference() {
+    assert_eq!(
+        version_difference(&Version::new(1, 2, 1), &Version::new(2, 0, 0)),
+        VersionBump::Major,
+    )
 }

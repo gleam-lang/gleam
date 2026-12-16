@@ -1,7 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2024 The Gleam contributors
+
 use ecow::EcoString;
 use itertools::Itertools;
 
 use crate::ast::Endianness;
+
+/// Remove any ansi escape codes from a string.
+///
+/// This function should be called on any untrusted input
+/// prior to printing to the console.
+///
+pub fn strip_ansi_escape_codes(input: &str) -> StrWithoutAnsiEscapes<'_> {
+    StrWithoutAnsiEscapes(anstream::adapter::strip_str(input))
+}
+
+#[derive(Debug, Clone)]
+pub struct StrWithoutAnsiEscapes<'content>(anstream::adapter::StrippedStr<'content>);
+
+impl<'content> Iterator for StrWithoutAnsiEscapes<'content> {
+    type Item = &'content str;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next()
+    }
+}
+
+impl<'content> std::fmt::Display for StrWithoutAnsiEscapes<'content> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+#[test]
+fn strip_ansi_escape_codes_to_string() {
+    assert_eq!(
+        strip_ansi_escape_codes("\x1b[32mwibble\x1b[m wobble").to_string(),
+        "wibble wobble"
+    );
+}
+
+#[test]
+fn strip_ansi_escape_codes_to_format() {
+    assert_eq!(
+        format!(
+            "hello: {}",
+            strip_ansi_escape_codes("\x1b[32mwibble\x1b[m wobble"),
+        ),
+        "hello: wibble wobble"
+    );
+}
 
 /// Converts any escape sequences from the given string to their correct
 /// bytewise UTF-8 representation and returns the resulting string.
@@ -99,18 +147,30 @@ pub fn to_snake_case(string: &str) -> EcoString {
 
 pub fn to_upper_camel_case(string: &str) -> EcoString {
     let mut pascal_case = EcoString::with_capacity(string.len());
-    let mut chars = string.chars();
+    let mut is_word_boundary = true;
 
-    while let Some(char) = chars.next() {
+    for char in string.chars() {
         if char == '_' {
-            let Some(next) = chars.next() else { break };
-            pascal_case.push(next.to_ascii_uppercase());
+            is_word_boundary = true;
+        } else if is_word_boundary {
+            pascal_case.push(char.to_ascii_uppercase());
+            is_word_boundary = false;
         } else {
             pascal_case.push(char);
         }
     }
 
     pascal_case
+}
+
+#[test]
+fn to_upper_camel_case_test() {
+    assert_eq!(to_upper_camel_case("login_user"), "LoginUser");
+    assert_eq!(to_upper_camel_case("Int_Value"), "IntValue");
+    assert_eq!(to_upper_camel_case("wibble"), "Wibble");
+    assert_eq!(to_upper_camel_case("Wibble"), "Wibble");
+    assert_eq!(to_upper_camel_case("wibble__wobble_"), "WibbleWobble");
+    assert_eq!(to_upper_camel_case(""), "");
 }
 
 /// Converts a string into its UTF-16 representation in bytes
@@ -155,7 +215,7 @@ pub fn length_utf16(string: &str) -> usize {
     let mut length = 0;
 
     for char in string.chars() {
-        length += char.len_utf16()
+        length += char.len_utf16();
     }
 
     length
@@ -164,4 +224,26 @@ pub fn length_utf16(string: &str) -> usize {
 /// Gets the number of UTF-32 codepoints in a string
 pub fn length_utf32(string: &str) -> usize {
     string.chars().count()
+}
+
+/// Converts a number to a unique letters, starting with `a = 0`, `b = 1`, etc.
+pub fn number_to_letters(number: u64) -> EcoString {
+    let alphabet_length = 26;
+    let char_offset = 97;
+    let mut chars = vec![];
+    let mut n;
+    let mut rest = number;
+
+    loop {
+        n = rest % alphabet_length;
+        rest /= alphabet_length;
+        chars.push((n as u8 + char_offset) as char);
+
+        if rest == 0 {
+            break;
+        }
+        rest -= 1;
+    }
+
+    chars.into_iter().rev().collect()
 }

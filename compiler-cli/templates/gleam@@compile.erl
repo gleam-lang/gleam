@@ -1,4 +1,7 @@
 #!/usr/bin/env escript
+%% SPDX-License-Identifier: Apache-2.0
+%% SPDX-FileCopyrightText: 2022 The Gleam contributors
+
 -mode(compile).
 
 main(_) ->
@@ -14,49 +17,40 @@ compile_package_loop() ->
             {ok, Tokens, _} = erl_scan:string(Chars),
             {ok, {Lib, Out, Modules}} = erl_parse:parse_term(Tokens),
             case compile_package(Lib, Out, Modules) of
-                {ok, ModuleNames} ->
-                    PrintModuleName = fun(ModuleName) ->
-                        io:put_chars("gleam-compile-module:" ++ atom_to_list(ModuleName) ++ "\n")
-                    end,
-                    lists:map(PrintModuleName, ModuleNames),
+                true ->
                     io:put_chars("gleam-compile-result-ok\n");
-                err ->
+                false ->
                     io:put_chars("gleam-compile-result-error\n")
             end,
             compile_package_loop()
     end.
 
 compile_package(Lib, Out, Modules) ->
-    IsElixirModule = fun(Module) ->
-        filename:extension(Module) =:= ".ex"
+    IsElixirModule = fun
+        ({_Module, _Source}) -> false;
+        (Module) -> filename:extension(Module) =:= ".ex"
     end,
     {ElixirModules, ErlangModules} = lists:partition(IsElixirModule, Modules),
     ok = filelib:ensure_dir([Out, $/]),
     ok = add_lib_to_erlang_path(Lib),
-    {ErlangOk, ErlangBeams} = compile_erlang(ErlangModules, Out),
-    {ElixirOk, ElixirBeams} = case ErlangOk of
+    ErlangOk = compile_erlang(ErlangModules, Out),
+    ElixirOk = case ErlangOk of
         true -> compile_elixir(ElixirModules, Out);
-        false -> {false, []}
+        false -> false
     end,
     ok = del_lib_from_erlang_path(Lib),
-    case ErlangOk andalso ElixirOk of
-        true ->
-            ModuleNames = proplists:get_keys(ErlangBeams ++ ElixirBeams),
-            {ok, ModuleNames};
-        false ->
-            err
-    end.
+    ErlangOk andalso ElixirOk.
 
 compile_erlang(Modules, Out) ->
     Workers = start_compiler_workers(Out),
     ok = producer_loop(Modules, Workers),
-    collect_results({true, []}).
+    collect_results(true).
 
-collect_results(Acc = {Result, Beams}) ->
+collect_results(Result) ->
     receive
-        {compiled, ModuleName, Beam} -> collect_results({Result, [{ModuleName, Beam} | Beams]});
-        failed -> collect_results({false, Beams})
-        after 0 -> Acc
+        compiled -> collect_results(Result);
+        failed -> collect_results(false)
+        after 0 -> Result
     end.
 
 producer_loop([], 0) ->
@@ -85,19 +79,54 @@ worker_loop(Parent, Out) ->
     Options = [report_errors, report_warnings, debug_info, {outdir, Out}],
     erlang:send(Parent, {work_please, self()}),
     receive
-        {module, Module} ->
+        {module, Work} ->
+            % Modules generated from Gleam come with their original source
+            % file, which is recorded in the module's compile info.
+            {Module, ModuleOptions} =
+                case Work of
+                    {Path, Source} -> {Path, [{source, Source} | Options]};
+                    Path -> {Path, Options}
+                end,
             log({compiling, Module}),
-            case compile:file(Module, Options) of
-                {ok, ModuleName} ->
-                    Beam = filename:join(Out, ModuleName) ++ ".beam",
-                    Message = {compiled, ModuleName, Beam},
-                    log(Message),
-                    erlang:send(Parent, Message);
-                error ->
-                    log({failed, Module}),
+            Outcome =
+                case filename:extension(Module) of
+                    ".erl" -> compile_erlang_file(ModuleOptions, Module);
+                    ".abstr" -> compile_abstr_file(ModuleOptions, Module, Out);
+                    _ -> {error, unknown_extension}
+                end,
+            case Outcome of
+                ok ->
+                    log({compiled, Module}),
+                    erlang:send(Parent, compiled);
+                {error, Reason} ->
+                    log({failed, Module, Reason}),
                     erlang:send(Parent, failed)
             end,
             worker_loop(Parent, Out)
+    end.
+
+compile_abstr_file(Options, Module, Out) ->
+    maybe
+        {ok, AbstrBinary} ?= file:read_file(Module),
+        {ok, AbstrForms} ?=
+            try {ok, erlang:binary_to_term(AbstrBinary)}
+            catch error:Error -> {error, {bin_to_term, Error}}
+            end,
+        {ok, ModuleName, CompiledBinary} ?= compile:forms(AbstrForms, Options),
+        Beam = filename:join(Out, ModuleName) ++ ".beam",
+        ok ?= file:write_file(Beam, CompiledBinary)
+    else
+        {error, Reason} -> {error, Reason};
+        error -> {error, nil};
+        Reason -> {error, Reason}
+    end.
+
+compile_erlang_file(Options, Module) ->
+    case compile:file(Module, Options) of
+        {ok, _ModuleName} ->
+            ok;
+        error ->
+            {error, nil}
     end.
 
 compile_elixir(Modules, Out) ->
@@ -109,14 +138,14 @@ compile_elixir(Modules, Out) ->
         "https://elixir-lang.org/install.html"
     ],
     case Modules of
-        [] -> {true, []};
+        [] -> true;
         _ ->
             log({starting, "compiler.app,elixir.app"}),
             case application:ensure_all_started([compiler, elixir]) of
                 {ok, _} -> do_compile_elixir(Modules, Out);
                 _ ->
                     io:put_chars(standard_error, [Error, $\n]),
-                    {false, []}
+                    false
             end
     end.
 
@@ -134,12 +163,11 @@ do_compile_elixir(Modules, Out) ->
     'Elixir.Code':compiler_options([{ignore_module_conflict, true}]),
     case 'Elixir.Kernel.ParallelCompiler':compile_to_path(ModuleBins, OutBin, Options) of
         {ok, ModuleAtoms, _} ->
-            ToBeam = fun(ModuleAtom) ->
-                Beam = filename:join(Out, atom_to_list(ModuleAtom)) ++ ".beam",
-                log({compiled, Beam}),
-                {ModuleAtom, Beam}
+            Log = fun(ModuleAtom) ->
+                log({compiled, filename:join(Out, atom_to_list(ModuleAtom)) ++ ".beam"})
             end,
-            {true, lists:map(ToBeam, ModuleAtoms)};
+            lists:foreach(Log, ModuleAtoms),
+            true;
         {error, Errors, _} ->
             % Log all filenames associated with modules that failed to compile.
             % Note: The compiler prints compilation errors upon encountering them.
@@ -148,8 +176,8 @@ do_compile_elixir(Modules, Out) ->
                 log({failed, binary_to_list(File)})
             end,
             lists:foreach(Log, ErrorFiles),
-            {false, []};
-        _ -> {false, []}
+            false;
+        _ -> false
     end.
 
 add_lib_to_erlang_path(Lib) ->

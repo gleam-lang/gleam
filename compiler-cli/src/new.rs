@@ -1,8 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2018 The Gleam contributors
+
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::ValueEnum;
 use gleam_core::{
-    Result, erlang, error,
-    error::{Error, FileIoAction, FileKind, InvalidProjectNameReason},
+    Result, erlang,
+    error::{self, Error, FileIoAction, FileIoCause, FileKind, InvalidProjectNameReason},
     parse,
 };
 use serde::{Deserialize, Serialize};
@@ -75,6 +78,7 @@ impl FileToCreate {
 
     pub fn contents(&self, creator: &Creator) -> Option<String> {
         let project_name = &creator.project_name;
+        let skip_readme = creator.options.skip_readme;
         let skip_git = creator.options.skip_git;
         let skip_github = creator.options.skip_github;
         let gleam_version = creator.gleam_version;
@@ -84,7 +88,7 @@ impl FileToCreate {
         };
 
         match self {
-            Self::Readme => Some(default_readme(project_name)),
+            Self::Readme if !skip_readme => Some(default_readme(project_name)),
             Self::Gitignore if !skip_git => Some(
                 "*.beam
 *.ez
@@ -134,7 +138,7 @@ version = "1.0.0"
 # links = [{{ title = "Website", href = "" }}]
 #
 # For a full reference of all the available options, you can have a look at
-# https://gleam.run/writing-gleam/gleam-toml/.
+# https://gleam.run/documentation/gleam-toml-reference/.
 
 [dependencies]
 gleam_stdlib = "{GLEAM_STDLIB_REQUIREMENT}"
@@ -154,11 +158,13 @@ on:
       - main
   pull_request:
 
+permissions: {{}}
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "{ERLANG_OTP_VERSION}"
@@ -170,17 +176,19 @@ jobs:
       - run: gleam format --check src test
 "#,
             )),
-            Self::GithubCi | Self::Gitignore => None,
+            Self::GithubCi | Self::Gitignore | Self::Readme => None,
         }
     }
 }
 
 pub fn default_readme(project_name: &str) -> String {
+    let project_name_with_dashes = project_name.replace('_', "-");
+
     format!(
         r#"# {project_name}
 
 [![Package Version](https://img.shields.io/hexpm/v/{project_name})](https://hex.pm/packages/{project_name})
-[![Hex Docs](https://img.shields.io/badge/hex-docs-ffaff3)](https://hexdocs.pm/{project_name}/)
+[![Hex Docs](https://img.shields.io/badge/hex-docs-ffaff3)](https://{project_name_with_dashes}.hexdocs.pm/)
 
 ```sh
 gleam add {project_name}@1
@@ -193,7 +201,7 @@ pub fn main() -> Nil {{
 }}
 ```
 
-Further documentation can be found at <https://hexdocs.pm/{project_name}>.
+Further documentation can be found at <https://{project_name_with_dashes}.hexdocs.pm/>.
 
 ## Development
 
@@ -225,7 +233,7 @@ impl Creator {
         let github = root.join(".github");
         let workflows = github.join("workflows");
         let me = Self {
-            root: root.clone(),
+            root,
             src,
             test,
             github,
@@ -292,19 +300,19 @@ The project can be compiled and tested by running these commands:
 }
 
 fn write(path: Utf8PathBuf, contents: &str) -> Result<()> {
-    let mut f = File::create(&path).map_err(|err| Error::FileIo {
+    let mut f = File::create(&path).map_err(|error| Error::FileIo {
         kind: FileKind::File,
         path: path.clone(),
         action: FileIoAction::Create,
-        err: Some(err.to_string()),
+        cause: FileIoCause::std_io(error),
     })?;
 
     f.write_all(contents.as_bytes())
-        .map_err(|err| Error::FileIo {
+        .map_err(|error| Error::FileIo {
             kind: FileKind::File,
             path,
             action: FileIoAction::WriteTo,
-            err: Some(err.to_string()),
+            cause: FileIoCause::std_io(error),
         })?;
     Ok(())
 }

@@ -1,7 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2020 The Gleam contributors
+
 [workspace]
 resolver = "2"
 members = [
   "gleam-bin",
+  "compiler-benches",
   "compiler-cli",
   "compiler-core",
   "compiler-wasm",
@@ -12,6 +16,12 @@ members = [
   "test-package-compiler",
   "test-project-compiler",
   "hexpm",
+  "pretty-arena",
+  "format",
+  "erlang-consult",
+  "erlang-term-format",
+  "erlang-generation",
+  "src-span",
 ]
 
 # common dependencies
@@ -19,7 +29,7 @@ members = [
 # Command line interface
 clap = { version = "4", features = ["derive"] }
 # Immutable data structures
-im = { version = "15", features = ["serde"] }
+imbl = { version = "7", features = ["serde"] }
 # Extra iter methods
 itertools = "0"
 # Parsing
@@ -30,7 +40,7 @@ termcolor = "1"
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 # toml config file parsing
-toml = "0.9"
+toml = "1.1"
 # Enum trait impl macros
 strum = { version = "0", features = ["derive"] }
 # Creation of tar file archives
@@ -57,8 +67,6 @@ lsp-types = { package = "gen-lsp-types", version = "0.5.0", features = ["url"] }
 ecow = "0"
 # Drop in replacement for std::path but with only utf-8
 camino = "1"
-# std::error::Error definition macro
-thiserror = "2"
 # Test assertion errors with diffs
 pretty_assertions = "1"
 # Snapshot testing to make test maintenance easier
@@ -72,3 +80,20 @@ vec1 = "1"
 pubgrub = "0.3"
 # Open the user's web browser
 opener = "0"
+# Recursively traversing directories
+ignore = "0"
+# Parsing of arbitrary width int values
+num-bigint = { version = "0.5.1", features = ["serde"] }
+num-traits = "0.2.19"
+# Unicode grapheme traversal
+unicode-segmentation = "1.13.2"
+# Checksums
+xxhash-rust = { version = "0", features = ["xxh3"] }
+# Source spans and line numbers
+src-span = { path = "./src-span" }
+# Creation of temporary directories
+tempfile = "3"
+# HTTP client
+reqwest = { version = "^0.13", default-features = false, features = ["rustls"] }
+# Further file system functions (i.e. copy directory)
+fs_extra = "1"

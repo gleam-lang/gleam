@@ -1,0 +1,10 @@
+---
+source: compiler-core/src/hex/tests.rs
+expression: error.pretty_string()
+---
+error: Failed to read package metadata
+
+A problem was encountered when reading the Hex metadata of `wibble` 1.0.0.
+The error was:
+
+    Hex package metadata.config is too large

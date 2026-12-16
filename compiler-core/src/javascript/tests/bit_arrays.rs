@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Gleam contributors
+
 use hexpm::version::Version;
 use pubgrub::Range;
 
@@ -243,6 +246,22 @@ fn variable_sized() {
         r#"
 pub fn go(x, y) {
   <<x:size(y)>>
+}
+"#,
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/6506
+#[test]
+fn segment_with_size_zero_is_kept_if_it_is_not_a_pure_value_constructor() {
+    assert_js!(
+        r#"
+fn fail() -> Int {
+  panic as "oh no!"
+}
+
+pub fn main() {
+  <<fail():size(0)>>
 }
 "#,
     );
@@ -2512,6 +2531,10 @@ fn unit_with_bits_option_constant() {
         "
 pub const bits = <<1, 2, 3>>
 pub const more_bits = <<bits:bits-size(3)-unit(8)>>
+
+pub fn main() {
+  more_bits
+}
 "
     );
 }
@@ -2874,5 +2897,124 @@ pub fn main() {
   x
 }
 "
+    );
+}
+
+#[test]
+fn zero_size_int_segment() {
+    assert_js!(
+        r#"
+pub fn go() {
+  <<0:size(0), 1:size(8)>>
+}
+"#,
+    );
+}
+
+#[test]
+fn zero_size_int_segment_with_variable_value() {
+    assert_js!(
+        r#"
+pub fn go(x: Int) {
+  <<x:size(0), 1:size(8)>>
+}
+"#,
+    );
+}
+
+#[test]
+fn zero_size_int_segment_constant() {
+    assert_js!(
+        r#"
+pub const value = <<0:size(0), 1:size(8)>>
+"#,
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/6182
+#[test]
+fn match_on_empty_bit_array_string() {
+    assert_js!(
+        r#"
+pub fn main(x) {
+  let assert <<"":utf8>> = x
+  Nil
+}
+"#
+    );
+}
+
+#[test]
+fn bit_array_slice_assignment_inside_a_nested_pattern_after_a_guard() {
+    assert_js!(
+        r#"
+pub fn go(b: Bool, flag: Bool, r: Result(BitArray, Nil)) -> BitArray {
+  case b, r {
+    True, _ if flag -> <<1>>
+    _, Ok(<<x:bits>>) -> x
+    _, _ -> <<>>
+  }
+}
+"#,
+    );
+}
+
+#[test]
+fn bit_array_segment_assignment_proved_by_a_guarded_clause() {
+    assert_js!(
+        r#"
+pub fn go(bits: BitArray, flag: Bool) -> Int {
+  case bits {
+    <<_:8, 2>> if flag -> 0
+    <<1, 2 as y>> -> y
+    _ -> -1
+  }
+}
+"#,
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/6509
+#[test]
+fn bit_array_segment_with_compile_time_known_negative_size_becomes_0() {
+    assert_js!(
+        r#"
+pub fn go(bits) {
+  <<bits:bits-size(-2)>>
+}
+"#,
+    );
+}
+
+#[test]
+fn bit_array_segment_with_compile_time_known_positive_size() {
+    assert_js!(
+        r#"
+pub fn go(bits) {
+  <<bits:bits-size(2)>>
+}
+"#,
+    );
+}
+
+#[test]
+fn bit_array_segment_with_posibly_negative_size_is_wrapped_in_max() {
+    assert_js!(
+        r#"
+pub fn go(bits, size) {
+  <<bits:bits-size(size)>>
+}
+"#,
+    );
+}
+
+#[test]
+fn bit_array_segment_with_posibly_negative_size_is_wrapped_in_max_2() {
+    assert_js!(
+        r#"
+pub fn go(bits, size) {
+  <<bits:bits-size(size * 11)>>
+}
+"#,
     );
 }

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2023 The Gleam contributors
+
 use crate::{assert_module_error, assert_module_infer};
 
 #[test]
@@ -82,5 +85,44 @@ pub fn main(wibble: wibble.Wibble) {
 }
 ",
         vec![("main", "fn(Wibble) -> Bool")]
+    );
+}
+
+#[test]
+fn constant_with_wrong_type_in_guard() {
+    assert_module_error!(
+        r#"
+pub type Wibble {
+  Wibble(String)
+}
+
+pub const constant = Wibble("Hi")
+
+pub fn main() {
+  let wibble = "wibble"
+  case 1 {
+    _ if wibble == constant -> Nil
+    _ -> Nil
+  }
+}
+"#
+    );
+}
+
+#[test]
+fn unqualified_imported_constant_with_wrong_type_in_guard() {
+    assert_module_error!(
+        ("wibble", "pub const constant = 1"),
+        r#"
+import wibble.{constant}
+
+pub fn main() {
+  let wibble = "wibble"
+  case 1 {
+    _ if wibble == constant -> Nil
+    _ -> Nil
+  }
+}
+"#
     );
 }

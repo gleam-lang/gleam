@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2023 The Gleam contributors
+
 use insta::assert_debug_snapshot;
 use itertools::Itertools;
 use lsp_types::{CompletionItem, Position};
@@ -98,7 +101,7 @@ fn format_completion_results(completions: Vec<CompletionItem>) -> EcoString {
         kind,
         detail,
         documentation,
-        #[allow(deprecated)]
+        #[expect(deprecated)]
         deprecated,
         preselect,
         sort_text,
@@ -2692,4 +2695,226 @@ pub type Wibble {
         TestProject::for_source(code).add_module("dep", dep),
         Position::new(3, 20)
     );
+}
+
+#[test]
+fn _completions_for_deprecated_types_in_dep() {
+    let code = "
+import wibble
+
+pub fn wobble() -> wibble.Wobble {
+  todo
+}
+";
+    let dep = "pub type Wobble";
+
+    assert_apply_completion!(
+        TestProject::for_source(code).add_module("wibble", dep),
+        "wibble.Wobble",
+        Position::new(3, 25)
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5937
+#[test]
+fn completions_for_imported_internal_record_fields_in_same_package() {
+    let code = "
+import mod
+
+fn fun(wibble: mod.Wibble) {
+  wibble.
+  //     ^ `mod` is in the same package so we expect completions here, even though
+  //       `Wibble` is internal.
+}
+";
+    let r#mod = "
+@internal
+pub type Wibble {
+  Wibble(wibble: String, wobble: Int)
+}
+";
+
+    assert_completion!(
+        TestProject::for_source(code).add_module("mod", r#mod),
+        Position::new(4, 9)
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/6142
+#[test]
+fn completions_for_left_side_of_string_prefix_pattern() {
+    let code = r#"
+pub fn go(wibble) {
+  case wibble {
+    "Hello, " as hello <> name -> h
+    _ -> "unknown"
+  }
+}
+"#;
+    assert_completion!(TestProject::for_source(code), Position::new(3, 35));
+}
+
+// https://github.com/gleam-lang/gleam/issues/6167
+#[test]
+fn completions_for_an_unqualified_import_without_braces() {
+    let code = "import dep.";
+    let dep = "
+pub const wibble = \"wibble\"
+
+pub fn wobble() {
+  todo
+}
+
+pub type Wibble {
+  Wibble
+}";
+
+    let position = Position::new(0, 11);
+    let tester = TestProject::for_source("import dep").add_module("dep", dep);
+    let mut io = LanguageServerTestIO::new();
+    let mut engine = tester.build_engine(&mut io);
+    // Pass a valid source to compile once
+    _ = io.src_module("app", tester.src);
+    let _ = engine.compile_please();
+    // Update source to the one we want to test
+    _ = io.src_module("app", code);
+    let param = tester.build_path(position);
+    let response = engine.completion(param, code.into());
+
+    let mut completions = response.result.unwrap().unwrap_or_default();
+    completions.sort_by(|a, b| a.label.cmp(&b.label));
+    let output = format!(
+        "{}\n\n----- Completion content -----\n{}",
+        show_complete(code, position),
+        format_completion_results(completions)
+    );
+    insta::assert_snapshot!(insta::internals::AutoName, output, code);
+}
+fn attribute_completion_items(src: &str, position: Position) -> Vec<CompletionItem> {
+    // Compile valid code before requesting completions for an incomplete attribute.
+    TestProject::for_source("pub fn main() {}").at(position, |engine, params, _src| {
+        engine
+            .completion(params, src.into())
+            .result
+            .unwrap()
+            .unwrap_or_default()
+    })
+}
+
+#[test]
+fn completions_for_attribute_names() {
+    let code = "@";
+    let position = Position::new(0, 1);
+
+    let mut items = attribute_completion_items(code, position);
+    items.sort_by(|a, b| a.label.cmp(&b.label));
+
+    let output = format!(
+        "{}\n\n----- Completion content -----\n{}",
+        show_complete(code, position),
+        format_completion_results(items)
+    );
+    insta::assert_snapshot!(insta::internals::AutoName, output, code);
+}
+
+#[test]
+fn completions_for_attribute_names_after_indentation() {
+    let code = "  @\npub fn main() {}";
+    let position = Position::new(0, 3);
+
+    let mut items = attribute_completion_items(code, position);
+    items.sort_by(|a, b| a.label.cmp(&b.label));
+
+    let output = format!(
+        "{}\n\n----- Completion content -----\n{}",
+        show_complete(code, position),
+        format_completion_results(items)
+    );
+    insta::assert_snapshot!(insta::internals::AutoName, output, code);
+}
+
+#[test]
+fn completions_for_attribute_names_after_newline() {
+    let code = "\n@\npub fn main() {}";
+    let position = Position::new(1, 1);
+
+    let mut items = attribute_completion_items(code, position);
+    items.sort_by(|a, b| a.label.cmp(&b.label));
+
+    let output = format!(
+        "{}\n\n----- Completion content -----\n{}",
+        show_complete(code, position),
+        format_completion_results(items)
+    );
+    insta::assert_snapshot!(insta::internals::AutoName, output, code);
+}
+
+#[test]
+fn completions_for_partial_deprecated_attribute() {
+    let code = "@deprecated(\"This is a deprecated function\")\npub fn main() {}";
+    let position = Position::new(0, 4);
+
+    // @dep|recated
+    assert_completion!(TestProject::for_source(code), position);
+}
+
+#[test]
+fn completions_for_partial_external_attribute() {
+    let code = "@external(erlang, \"module\", \"function\")\npub fn main() {}";
+    let position = Position::new(0, 4);
+
+    // @ext|ernal
+    assert_completion!(TestProject::for_source(code), position);
+}
+
+#[test]
+fn completions_for_partial_internal_attribute() {
+    let code = "@internal\npub fn main() {}";
+    let position = Position::new(0, 4);
+
+    // @int|ernal
+    assert_completion!(TestProject::for_source(code), position);
+}
+
+#[test]
+fn applied_completions_for_partial_deprecated_attribute() {
+    let code = "@deprecated(\"This is a deprecated function\")\npub fn main() {}";
+    let position = Position::new(0, 4);
+
+    // @dep|recated
+    assert_apply_completion!(TestProject::for_source(code), "deprecated", position);
+}
+
+#[test]
+fn applied_completions_for_partial_external_attribute() {
+    let code = "@external(erlang, \"module\", \"function\")\npub fn main() {}";
+    let position = Position::new(0, 4);
+
+    // @ext|ernal
+    assert_apply_completion!(TestProject::for_source(code), "external", position);
+}
+
+#[test]
+fn applied_completions_for_partial_internal_attribute() {
+    let code = "@internal\npub fn main() {}";
+    let position = Position::new(0, 4);
+
+    // @int|ernal
+    assert_apply_completion!(TestProject::for_source(code), "internal", position);
+}
+
+#[test]
+fn attribute_completions_inside_function() {
+    let code = "pub fn main() {\n    @\n}";
+    let position = Position::new(1, 5);
+
+    let mut items = attribute_completion_items(code, position);
+    items.sort_by(|a, b| a.label.cmp(&b.label));
+
+    let output = format!(
+        "{}\n\n----- Completion content -----\n{}",
+        show_complete(code, position),
+        format_completion_results(items)
+    );
+    insta::assert_snapshot!(insta::internals::AutoName, output, code);
 }

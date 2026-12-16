@@ -18,7 +18,7 @@ expression: "compile(config, modules)"
          between multiple versions of the same package. -->
     <script src="./docs_config.js"></script>
     <link id="syntax-theme" rel="stylesheet" href="./css/atom-one-light.min.css?v=GLEAM_VERSION_HERE"/>
-    <link rel="canonical" href="https://hexdocs.pm/test_project_name/app.html" />
+    <link rel="canonical" href="https://test-project-name.hexdocs.pm/app.html" />
   </head>
   <body class="prewrap-off theme-light drawer-closed">
     <script>
@@ -261,6 +261,10 @@ expression: "compile(config, modules)"
           indentation_test
         </a>
       </h2>
+      
+      <a class="member-source" alt="View Source" title="View Source" href="https://hex.pm/packages/test_project_name/0.1.0/files/src/app.gleam#L8">
+        &lt;/&gt;
+      </a>
       
     </div>
 

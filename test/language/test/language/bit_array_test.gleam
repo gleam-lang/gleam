@@ -1,5 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 The Gleam contributors
+
 import ffi
 import gleam/bit_array
+
+fn impure_value(reference: ffi.MutableReference(Bool)) {
+  ffi.set_mutable_reference(reference, True)
+  11
+}
+
+pub fn int_segment_with_size_zero_calling_an_impure_function_test() {
+  let reference = ffi.new_mutable_reference(False)
+  assert <<1, 2, 3>> == <<1, impure_value(reference):size(0), 2, 3>>
+  assert ffi.get_mutable_reference(reference)
+}
 
 pub fn utf8_emoji_equal_test() {
   let left = <<"Gleam":utf8, "👍":utf8>>
@@ -168,7 +182,7 @@ pub fn pattern_match_utf32_codepoint_little_test() {
 }
 
 pub fn unicode_overflow_test() {
-  // In erlang, literally creating binaries can cause entries to overflow.
+  // In Erlang, literally creating binaries can cause entries to overflow.
   // For example `<<"🌵">> == <<"5">>` evaluates to true.
   // This checks that we are not doing that.
   // See: https://github.com/gleam-lang/gleam/issues/457
@@ -188,4 +202,70 @@ pub fn sliced_bit_array_data_view_byte_length_test() {
   let data = <<0xAA, 0xBB, 0xCC, 0xDD>>
   let assert Ok(sliced) = bit_array.slice(data, 1, 2)
   assert sliced == <<0xBB, 0xCC>>
+}
+
+// https://github.com/gleam-lang/gleam/issues/6036
+pub fn negative_zero_16_bits_test() {
+  let data = <<-0.0:16>>
+  assert data == <<0x8000:16>>
+}
+
+pub fn float_16_rounds_ties_to_even_test() {
+  assert <<2047.5:float-16>> == <<0x68, 0x00>>
+  assert <<2049.0:float-16>> == <<0x68, 0x00>>
+  assert <<1.00048828125:float-16>> == <<0x3c, 0x00>>
+  assert <<1.0009765625:float-16>> == <<0x3c, 0x01>>
+}
+
+pub fn float_16_rounding_carries_into_exponent_test() {
+  assert <<3945.0:float-16>> == <<0x6b, 0xb4>>
+  assert <<65_520.0:float-16>> == <<0x7c, 0x00>>
+}
+
+pub fn float_16_subnormal_rounds_ties_to_even_test() {
+  assert <<2.9802322387695312e-8:float-16>> == <<0x00, 0x00>>
+  assert <<8.940696716308594e-8:float-16>> == <<0x00, 0x02>>
+}
+
+pub fn zero_size_int_segment_test() {
+  assert <<0:size(0), 1:size(8)>> == <<1>>
+  assert bit_array.bit_size(<<0:size(0)>>) == 0
+}
+
+pub fn bits_with_unit_literal_size_test() {
+  let data = <<1, 2>>
+  let result = <<data:bits-size(2)-unit(8)>>
+  assert result == <<1, 2>>
+}
+
+pub fn bits_with_unit_variable_size_test() {
+  let data = <<1, 2>>
+  let size = 2
+  let result = <<data:bits-size(size)-unit(8)>>
+  assert result == <<1, 2>>
+}
+
+pub fn bits_with_unit_pattern_test() {
+  let data = <<1, 2>>
+  let assert <<a:size(1)-unit(8)-bits, b:size(1)-unit(8)-bits>> = data
+  assert a == <<1>>
+  assert b == <<2>>
+}
+
+// https://github.com/gleam-lang/gleam/issues/6509
+pub fn bit_array_with_negative_size_becomes_empty_test() {
+  let bits = <<1, 2, 3, 4, 5, 6>>
+  assert <<>> == <<bits:bits-size(-2)>>
+}
+
+pub fn bit_array_with_negative_size_becomes_empty_2_test() {
+  let bits = <<1, 2, 3, 4, 5, 6>>
+  let size = -2
+  assert <<>> == <<bits:bits-size(size)>>
+}
+
+pub fn bit_array_with_negative_size_becomes_empty_3_test() {
+  let bits = <<1, 2, 3, 4, 5, 6>>
+  let size = -2
+  assert <<>> == <<bits:bits-size(size * 11)>>
 }

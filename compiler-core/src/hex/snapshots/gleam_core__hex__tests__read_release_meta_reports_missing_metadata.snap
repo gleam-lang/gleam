@@ -1,0 +1,10 @@
+---
+source: compiler-core/src/hex/tests.rs
+expression: error.pretty_string()
+---
+error: Failed to read package metadata
+
+A problem was encountered when reading the Hex metadata of `wibble` 1.0.0.
+The error was:
+
+    Unable to locate Hex package metadata.config

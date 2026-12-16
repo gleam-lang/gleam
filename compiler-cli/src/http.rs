@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Gleam contributors
+
 use std::convert::TryInto;
 use std::sync::OnceLock;
 
@@ -5,7 +8,7 @@ use async_trait::async_trait;
 use camino::Utf8PathBuf;
 use gleam_core::{
     Error, Result,
-    error::{FileIoAction, FileKind},
+    error::{FileIoAction, FileIoCause, FileKind},
 };
 use http::{Request, Response};
 use reqwest::{Certificate, Client};
@@ -38,8 +41,11 @@ impl gleam_core::io::HttpClient for HttpClient {
         let request = request
             .try_into()
             .expect("Unable to convert HTTP request for use by reqwest library");
-        let client = init_client().map_err(Error::http)?;
-        let mut response = client.execute(request).await.map_err(Error::http)?;
+        let client = init_client()?;
+        let mut response = client
+            .execute(request)
+            .await
+            .map_err(Error::http_reqwest_error)?;
         let mut builder = Response::builder()
             .status(response.status())
             .version(response.version());
@@ -47,8 +53,14 @@ impl gleam_core::io::HttpClient for HttpClient {
             std::mem::swap(headers, response.headers_mut());
         }
         builder
-            .body(response.bytes().await.map_err(Error::http)?.to_vec())
-            .map_err(Error::http)
+            .body(
+                response
+                    .bytes()
+                    .await
+                    .map_err(Error::http_reqwest_error)?
+                    .to_vec(),
+            )
+            .map_err(Error::http_error)
     }
 }
 
@@ -57,32 +69,67 @@ fn init_client() -> Result<&'static Client, Error> {
         return Ok(client);
     }
 
-    let certificate_path = match std::env::var("GLEAM_CACERTS_PATH") {
-        Ok(path) => {
-            tracing::trace!("Using GLEAM_CACERTS_PATH environment variable");
-            path
-        }
-        Err(_) => {
-            return Ok(REQWEST_CLIENT.get_or_init(|| {
-                Client::builder()
-                    .build()
-                    .expect("Failed to create reqwest client")
-            }));
-        }
-    };
+    let client = build_client()?;
+    Ok(REQWEST_CLIENT.get_or_init(|| client))
+}
 
-    let certificate_bytes = fs::read_bytes(&certificate_path)?;
-    let certificate = Certificate::from_pem(&certificate_bytes).map_err(|error| Error::FileIo {
-        kind: FileKind::File,
-        action: FileIoAction::Parse,
-        path: Utf8PathBuf::from(&certificate_path),
-        err: Some(error.to_string()),
-    })?;
+/// Build the HTTP client with an appropriate certificate trust store.
+///
+/// On most platforms reqwest's default `rustls` configuration uses
+/// `rustls-platform-verifier`, which delegates to the operating system's trust
+/// manager. This respects OS-installed and enterprise root certificates along
+/// with the system's own trust decisions.
+///
+/// On Android that verifier reaches the trust manager by calling into the JVM,
+/// and without it panics on the first request (see issue #5823). There we read
+/// the same system trust store from the filesystem and configure those roots
+/// explicitly instead.
+fn build_client() -> Result<Client, Error> {
+    if cfg!(target_os = "android") {
+        let mut certificates = system_certificates();
+        if let Ok(certificate_path) = std::env::var("GLEAM_CACERTS_PATH") {
+            let certificate = read_certificate(&certificate_path)?;
+            certificates.push(certificate);
+        }
 
-    Ok(REQWEST_CLIENT.get_or_init(|| {
+        Client::builder()
+            .tls_certs_only(certificates)
+            .build()
+            .map_err(Error::http_reqwest_error)
+    } else {
+        let Ok(certificate_path) = std::env::var("GLEAM_CACERTS_PATH") else {
+            return Client::builder().build().map_err(Error::http_reqwest_error);
+        };
+
+        tracing::trace!("Using GLEAM_CACERTS_PATH environment variable");
+        let certificate = read_certificate(&certificate_path)?;
         Client::builder()
             .add_root_certificate(certificate)
             .build()
-            .expect("Failed to create reqwest client")
-    }))
+            .map_err(Error::http_reqwest_error)
+    }
+}
+
+fn read_certificate(path: &str) -> Result<Certificate, Error> {
+    let bytes = fs::read_bytes(path)?;
+    Certificate::from_pem(&bytes).map_err(|error| Error::FileIo {
+        kind: FileKind::File,
+        action: FileIoAction::Parse,
+        path: Utf8PathBuf::from(path),
+        cause: FileIoCause::Other(error.to_string()),
+    })
+}
+
+/// Load the system trust store (only used on Android)
+fn system_certificates() -> Vec<Certificate> {
+    let loaded = rustls_native_certs::load_native_certs();
+    for error in &loaded.errors {
+        tracing::warn!("Failed to load a system certificate: {error}");
+    }
+
+    loaded
+        .certs
+        .iter()
+        .filter_map(|certificate| Certificate::from_der(certificate.as_ref()).ok())
+        .collect()
 }

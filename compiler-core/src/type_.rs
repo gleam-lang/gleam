@@ -1,7 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2018 The Gleam contributors
+
+pub(crate) mod constant;
 pub(crate) mod environment;
 pub mod error;
 pub(crate) mod expression;
 pub(crate) mod fields;
+pub(crate) mod guard;
 pub(crate) mod hydrator;
 pub(crate) mod pattern;
 pub(crate) mod pipe;
@@ -24,20 +29,19 @@ use printer::Names;
 
 use crate::{
     ast::{
-        ArgNames, BitArraySegment, CallArg, Constant, DefinitionLocation, Pattern, Publicity,
-        SrcSpan, TypedConstant, TypedExpr, TypedPattern, TypedPatternBitArraySegment,
+        ArgNames, BitArraySegment, CallArg, Constant, DefinitionLocation, Layer, Pattern,
+        Publicity, TypedConstant, TypedExpr, TypedPattern, TypedPatternBitArraySegment,
         UntypedMultiPattern, UntypedPattern, UntypedRecordUpdateArg,
     },
     bit_array,
     build::{Origin, Target},
-    inline::InlinableFunction,
-    line_numbers::LineNumbers,
-    reference::ReferenceMap,
+    reference::{LabelDefinition, LabelKey, LabelReference, ModuleNameReference, ReferenceMap},
     type_::expression::Implementations,
 };
 use error::*;
 use hydrator::Hydrator;
 use itertools::Itertools;
+use src_span::{LineNumbers, SrcSpan};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -176,6 +180,13 @@ impl Type {
         match self {
             Self::Var { type_ } => type_.borrow().is_variable(),
             Self::Named { .. } | Self::Fn { .. } | Self::Tuple { .. } => false,
+        }
+    }
+
+    pub fn variable_id(&self) -> Option<u64> {
+        match self {
+            Self::Var { type_ } => type_.borrow().variable_id(),
+            Self::Named { .. } | Self::Fn { .. } | Self::Tuple { .. } => None,
         }
     }
 
@@ -351,6 +362,19 @@ impl Type {
                 ..
             } => Some((module.clone(), name.clone(), arguments.clone())),
             Self::Var { type_ } => type_.borrow().named_type_information(),
+            Self::Fn { .. } | Self::Tuple { .. } => None,
+        }
+    }
+
+    pub fn named_type_name_and_package(&self) -> Option<(EcoString, EcoString, EcoString)> {
+        match self {
+            Self::Named {
+                package,
+                module,
+                name,
+                ..
+            } => Some((package.clone(), module.clone(), name.clone())),
+            Self::Var { type_ } => type_.borrow().named_type_name_and_package(),
             Self::Fn { .. } | Self::Tuple { .. } => None,
         }
     }
@@ -714,7 +738,7 @@ pub enum ValueConstructorVariant {
         location: SrcSpan,
         module: EcoString,
         name: EcoString,
-        literal: Constant<Arc<Type>>,
+        literal: Arc<Constant<Arc<Type>>>,
         implementations: Implementations,
     },
 
@@ -922,7 +946,7 @@ pub enum ModuleValueConstructor {
         ///     pub fn wibble() { Nil }
         ///
         /// This function has module "themodule" and name "wibble"
-        /// and erlang external "other" and "whoop".
+        /// and Erlang external "other" and "whoop".
         ///     @external(erlang, "other", "whoop")
         ///     pub fn wibble() -> Nil
         ///
@@ -934,7 +958,7 @@ pub enum ModuleValueConstructor {
     },
 
     Constant {
-        literal: TypedConstant,
+        literal: Arc<TypedConstant>,
         location: SrcSpan,
         documentation: Option<EcoString>,
     },
@@ -1018,11 +1042,7 @@ pub struct ModuleInterface {
     pub minimum_required_version: Version,
     pub type_aliases: HashMap<EcoString, TypeAliasConstructor>,
     pub documentation: Vec<EcoString>,
-    /// Wether there's any echo in the module.
-    pub contains_echo: bool,
     pub references: References,
-    /// Functions which can be inlined
-    pub inline_functions: HashMap<EcoString, InlinableFunction>,
 }
 
 impl ModuleInterface {
@@ -1040,12 +1060,39 @@ pub struct References {
     pub imported_modules: HashSet<EcoString>,
     pub value_references: ReferenceMap,
     pub type_references: ReferenceMap,
+    pub module_references: HashMap<EcoString, Vec<ModuleNameReference>>,
+    pub label_references: HashMap<LabelKey, Vec<LabelReference>>,
+    pub label_definitions: HashMap<LabelKey, Vec<LabelDefinition>>,
+    pub echo_usages: Vec<SrcSpan>,
+    /// Usages of `todo`. It is different from going through warnings about
+    /// `todo`, because this field also covers `todo`s in constants.
+    pub todo_usages: Vec<SrcSpan>,
+    pub panic_usages: Vec<SrcSpan>,
+}
+
+impl References {
+    /// The references to the entities in the given layer.
+    pub fn in_layer(&self, layer: Layer) -> &ReferenceMap {
+        match layer {
+            Layer::Value => &self.value_references,
+            Layer::Type => &self.type_references,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Opaque {
     Opaque,
     NotOpaque,
+}
+
+impl Opaque {
+    pub fn is_opaque(&self) -> bool {
+        match self {
+            Self::Opaque => true,
+            Self::NotOpaque => false,
+        }
+    }
 }
 
 /// Information on the constructors of a custom type.
@@ -1108,6 +1155,7 @@ pub struct TypeValueConstructor {
     pub name: EcoString,
     pub parameters: Vec<TypeValueConstructorField>,
     pub documentation: Option<EcoString>,
+    pub deprecation: Deprecation,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1286,6 +1334,13 @@ impl TypeVar {
         }
     }
 
+    pub fn variable_id(&self) -> Option<u64> {
+        match self {
+            Self::Unbound { id, .. } | Self::Generic { id, .. } => Some(*id),
+            Self::Link { type_ } => type_.variable_id(),
+        }
+    }
+
     pub fn return_type(&self) -> Option<Arc<Type>> {
         match self {
             Self::Link { type_ } => type_.return_type(),
@@ -1420,6 +1475,13 @@ impl TypeVar {
         }
     }
 
+    pub fn named_type_name_and_package(&self) -> Option<(EcoString, EcoString, EcoString)> {
+        match self {
+            Self::Link { type_ } => type_.named_type_name_and_package(),
+            Self::Unbound { .. } | Self::Generic { .. } => None,
+        }
+    }
+
     pub fn named_type_information(&self) -> Option<(EcoString, EcoString, Vec<Arc<Type>>)> {
         match self {
             Self::Link { type_ } => type_.named_type_information(),
@@ -1484,6 +1546,14 @@ impl Deprecation {
     #[must_use]
     pub fn is_deprecated(&self) -> bool {
         matches!(self, Self::Deprecated { .. })
+    }
+
+    /// The deprecation message, if it's deprecated.
+    pub fn message(&self) -> Option<&str> {
+        match self {
+            Deprecation::NotDeprecated => None,
+            Deprecation::Deprecated { message } => Some(message),
+        }
     }
 }
 
@@ -1636,7 +1706,7 @@ fn unify_unbound_type(type_: &Type, own_id: u64) -> Result<(), UnifyError> {
     match type_ {
         Type::Named { arguments, .. } => {
             for argument in arguments {
-                unify_unbound_type(argument, own_id)?
+                unify_unbound_type(argument, own_id)?;
             }
             Ok(())
         }
@@ -1650,7 +1720,7 @@ fn unify_unbound_type(type_: &Type, own_id: u64) -> Result<(), UnifyError> {
 
         Type::Tuple { elements, .. } => {
             for element in elements {
-                unify_unbound_type(element, own_id)?
+                unify_unbound_type(element, own_id)?;
             }
             Ok(())
         }

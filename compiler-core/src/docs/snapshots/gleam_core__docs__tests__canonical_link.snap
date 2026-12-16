@@ -18,7 +18,7 @@ expression: "compile_with_markdown_pages(config, modules, pages,\nCompileWithMar
          between multiple versions of the same package. -->
     <script src="./docs_config.js"></script>
     <link id="syntax-theme" rel="stylesheet" href="./css/atom-one-light.min.css?v=GLEAM_VERSION_HERE"/>
-    <link rel="canonical" href="https://hexdocs.pm/test_project_name/LICENSE.html" />
+    <link rel="canonical" href="https://test-project-name.hexdocs.pm/LICENSE.html" />
   </head>
   <body class="prewrap-off theme-light drawer-closed">
     <script>
@@ -343,7 +343,7 @@ expression: "compile_with_markdown_pages(config, modules, pages,\nCompileWithMar
          between multiple versions of the same package. -->
     <script src="./docs_config.js"></script>
     <link id="syntax-theme" rel="stylesheet" href="./css/atom-one-light.min.css?v=GLEAM_VERSION_HERE"/>
-    <link rel="canonical" href="https://hexdocs.pm/test_project_name/app.html" />
+    <link rel="canonical" href="https://test-project-name.hexdocs.pm/app.html" />
   </head>
   <body class="prewrap-off theme-light drawer-closed">
     <script>
@@ -596,6 +596,10 @@ expression: "compile_with_markdown_pages(config, modules, pages,\nCompileWithMar
         </a>
       </h2>
       
+      <a class="member-source" alt="View Source" title="View Source" href="https://hex.pm/packages/test_project_name/0.1.0/files/src/app.gleam#L3">
+        &lt;/&gt;
+      </a>
+      
     </div>
 
     <pre><code class="hljs hljs-ignore"><span class="hljs-keyword">pub fn </span><span class="hljs-title">one</span>() -> <span class="hljs-title">Int</span></code></pre>
@@ -710,7 +714,7 @@ expression: "compile_with_markdown_pages(config, modules, pages,\nCompileWithMar
          between multiple versions of the same package. -->
     <script src="../../docs_config.js"></script>
     <link id="syntax-theme" rel="stylesheet" href="../../css/atom-one-light.min.css?v=GLEAM_VERSION_HERE"/>
-    <link rel="canonical" href="https://hexdocs.pm/test_project_name/gleam/otp/actor.html" />
+    <link rel="canonical" href="https://test-project-name.hexdocs.pm/gleam/otp/actor.html" />
   </head>
   <body class="prewrap-off theme-light drawer-closed">
     <script>
@@ -962,6 +966,10 @@ expression: "compile_with_markdown_pages(config, modules, pages,\nCompileWithMar
           one
         </a>
       </h2>
+      
+      <a class="member-source" alt="View Source" title="View Source" href="https://hex.pm/packages/test_project_name/0.1.0/files/src/gleam/otp/actor.gleam#L3">
+        &lt;/&gt;
+      </a>
       
     </div>
 

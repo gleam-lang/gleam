@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2025 The Gleam contributors
+
 name: "Build Gleam"
 description: "Build Gleam Container"
 inputs:
@@ -12,7 +15,7 @@ runs:
   using: composite
   steps:
   - name: Download Gleam release assets
-    uses: robinraju/release-downloader@daf26c55d821e836577a15f77d86ddc078948b05 # v1.12
+    uses: robinraju/release-downloader@28fc21f50d76778e7023361aa1f863e717d3d56f # v1.13
     with:
       releaseId: "${{ inputs.release-id }}"
       fileName: "gleam-${{ inputs.version }}-{x86_64-unknown-linux-musl,aarch64-unknown-linux-musl}.*"
@@ -45,14 +48,14 @@ runs:
       VERSION: "${{ inputs.version }}"
 
   - name: Authenticate with GitHub container registry
-    uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+    uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
     with:
       registry: ghcr.io
       username: ${{ github.actor }}
       password: ${{ github.token }}
 
   - name: Set up Docker Buildx
-    uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+    uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
   - name: Build version and tags
     shell: bash
@@ -70,7 +73,7 @@ runs:
       VERSION: "${{ inputs.version }}"
 
   - name: Build and push
-    uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+    uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
     with:
       context: .
       platforms: linux/amd64,linux/arm64

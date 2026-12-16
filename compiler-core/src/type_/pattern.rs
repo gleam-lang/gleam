@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2020 The Gleam contributors
+
 use ecow::eco_format;
 use hexpm::version::{LowestVersion, Version};
-use im::hashmap;
+use imbl::hashmap;
 use itertools::Itertools;
 use num_bigint::BigInt;
 
@@ -11,11 +14,12 @@ use super::*;
 use crate::{
     analyse::{self, Inferred, name::check_name_case},
     ast::{
-        AssignName, BitArrayOption, BitArraySize, ImplicitCallArgOrigin, Layer, TailPattern,
-        TypedBitArraySize, UntypedPatternBitArraySegment,
+        AssignName, BitArrayOption, BitArraySize, ImplicitCallArgOrigin, Layer,
+        StringPrefixLeftSideAssignment, TailPattern, TypedBitArraySize,
+        UntypedPatternBitArraySegment,
     },
     parse::PatternPosition,
-    reference::ReferenceKind,
+    reference::{LabelOwner, ReferenceKind},
     type_::expression::FunctionDefinition,
 };
 use std::sync::Arc;
@@ -148,8 +152,8 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                     name.clone(),
                     LocalVariable {
                         location,
-                        origin: origin.clone(),
-                        type_: type_.clone(),
+                        origin,
+                        type_,
                         usage: Usage::UnusedSoFar,
                         scope: Scope::CurrentBitArrayPattern,
                     },
@@ -176,8 +180,12 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                                 self.problems.error(convert_unify_error(error, location));
                                 self.error_encountered = true;
                             }
-                        };
+                        }
                         unify_constructor_variants(Arc::make_mut(&mut initial.type_), &type_);
+
+                        // Register alternative pattern, so that we can mark all
+                        // alternatives as unused.
+                        self.environment.push_alternative(name, origin, location);
                     }
 
                     // This variable was not defined in the Initial multi-pattern
@@ -419,7 +427,7 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
     ) -> TypedPattern {
         // Any variables from other parts of the pattern are no longer in scope.
         // Only variables from the bit array pattern itself can be used.
-        for (_, variable) in self.variables.iter_mut() {
+        for variable in self.variables.values_mut() {
             variable.scope = Scope::OtherPattern;
         }
 
@@ -432,7 +440,7 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
 
         if let Some(s) = last_segment {
             let typed_last_segment = self.infer_pattern_segment(s, true);
-            typed_segments.push(typed_last_segment)
+            typed_segments.push(typed_last_segment);
         }
 
         TypedPattern::BitArray {
@@ -463,7 +471,7 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                     self.track_feature_usage(FeatureKind::UnannotatedFloatSegment, *location);
                     segment.options.push(BitArrayOption::Float {
                         location: SrcSpan::default(),
-                    })
+                    });
                 }
 
                 Pattern::Int { .. }
@@ -624,6 +632,11 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                     location: *location,
                 });
             }
+            Pattern::String { value, location } if value.is_empty() => {
+                self.problems.warning(Warning::EmptyStringBitArraySegment {
+                    location: *location,
+                });
+            }
             Pattern::Int { .. }
             | Pattern::Float { .. }
             | Pattern::String { .. }
@@ -637,7 +650,7 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
             | Pattern::BitArray { .. }
             | Pattern::StringPrefix { .. }
             | Pattern::Invalid { .. } => {}
-        };
+        }
 
         let typed_segment = BitArraySegment {
             location: segment.location,
@@ -679,10 +692,7 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
         match pattern {
             Pattern::Discard { name, location, .. } => {
                 self.check_name_case(location, &name, Named::Discard);
-                let _ = self
-                    .environment
-                    .discarded_names
-                    .insert(name.clone(), location);
+                self.new_discarded_name(&name, location);
                 Pattern::Discard {
                     type_,
                     name,
@@ -737,13 +747,23 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                 self.unify_types(type_, string(), location);
 
                 // The left hand side may assign a variable, which is the prefix of the string
-                if let Some((left, left_location)) = &left_side_assignment {
+                if let Some(StringPrefixLeftSideAssignment {
+                    name: left_name,
+                    name_start_position: left_name_start_position,
+                    location: left_location,
+                }) = &left_side_assignment
+                {
+                    let left_name_location =
+                        SrcSpan::new(*left_name_start_position, left_location.end);
                     self.insert_variable(
-                        left,
+                        left_name,
                         string(),
-                        *left_location,
+                        left_name_location,
                         VariableOrigin {
-                            syntax: VariableSyntax::AssignmentPattern,
+                            syntax: VariableSyntax::AssignmentPattern {
+                                name: left_name.clone(),
+                                location: *left_location,
+                            },
                             declaration: self.position.to_declaration(),
                         },
                     );
@@ -763,13 +783,10 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                         );
                     }
                     AssignName::Discard(right) => {
-                        let _ = self
-                            .environment
-                            .discarded_names
-                            .insert(right.clone(), right_location);
+                        self.new_discarded_name(right, right_location);
                         self.check_name_case(right_location, right, Named::Discard);
                     }
-                };
+                }
 
                 Pattern::StringPrefix {
                     location,
@@ -794,12 +811,21 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                         name: name.clone(),
                     });
                 }
+                // Full location of assignment from the end of pattern to the
+                // end of assignment itself, so it includes the `as` keyword.
+                let full_location = SrcSpan {
+                    start: pattern.location().end,
+                    end: location.end,
+                };
                 self.insert_variable(
                     &name,
-                    pattern.type_().clone(),
+                    pattern.type_(),
                     location,
                     VariableOrigin {
-                        syntax: VariableSyntax::AssignmentPattern,
+                        syntax: VariableSyntax::AssignmentPattern {
+                            name: name.clone(),
+                            location: full_location,
+                        },
                         declaration: self.position.to_declaration(),
                     },
                 );
@@ -1010,7 +1036,7 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                             // record's fields throws an error
                             if pattern_arguments.len() == field_map.arity as usize {
                                 {
-                                    self.problems.error(Error::UnnecessarySpreadOperator {
+                                    self.problems.error(Error::RecordUpdateWithoutChanges {
                                         location: spread_location,
                                         arity: field_map.arity as usize,
                                     });
@@ -1132,7 +1158,7 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                                     implicit: Some(ImplicitCallArgOrigin::PatternFieldSpread),
                                 });
                             }
-                        };
+                        }
                     }
                 }
 
@@ -1179,22 +1205,26 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                     Deprecation::Deprecated { message } => {
                         self.problems.warning(Warning::DeprecatedItem {
                             location,
-                            message: message.clone(),
+                            message,
                             layer: Layer::Value,
-                        })
+                        });
                     }
                 }
 
+                let kind = if let Some((module_alias, module_location)) = &module {
+                    ReferenceKind::Qualified {
+                        module_alias: module_alias.clone(),
+                        module_location: *module_location,
+                    }
+                } else {
+                    ReferenceKind::Unqualified
+                };
                 self.environment.references.register_value_reference(
                     pattern_constructor.module.clone(),
                     pattern_constructor.name.clone(),
                     &name,
                     name_location,
-                    if module.is_some() {
-                        ReferenceKind::Qualified
-                    } else {
-                        ReferenceKind::Unqualified
-                    },
+                    kind,
                 );
 
                 let instantiated_constructor_type =
@@ -1202,7 +1232,7 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                         .instantiate(constructor_type, &mut hashmap![], self.hydrator);
                 match instantiated_constructor_type.deref() {
                     Type::Fn { arguments, return_ } => {
-                        self.unify_types(type_.clone(), return_.clone(), location);
+                        self.unify_types(type_, return_.clone(), location);
 
                         if let Some((variable_to_infer, inferred_variant)) =
                             subject_variable.zip(return_.custom_type_inferred_variant())
@@ -1228,6 +1258,25 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                             arguments,
                             constructor_field_map,
                         );
+
+                        if let Some((type_module, type_name)) = return_.named_type_name() {
+                            for argument in &pattern_arguments {
+                                if let Some(label) = &argument.label
+                                    && let Some(label_location) = argument.label_location()
+                                    && !argument.is_implicit()
+                                {
+                                    self.environment.references.register_label_reference(
+                                        LabelOwner::Record {
+                                            module: type_module.clone(),
+                                            name: type_name.clone(),
+                                        },
+                                        label.clone(),
+                                        label_location,
+                                        argument.label_syntax(),
+                                    );
+                                }
+                            }
+                        }
 
                         Pattern::Constructor {
                             location,
@@ -1281,6 +1330,15 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
         }
     }
 
+    fn new_discarded_name(&mut self, name: &EcoString, location: SrcSpan) {
+        if let PatternMode::Alternative(_) = self.mode {
+            self.environment
+                .new_alternative_discarded_name(name.clone(), location);
+        } else {
+            self.environment.new_discarded_name(name.clone(), location);
+        }
+    }
+
     fn infer_pattern_call_arguments(
         &mut self,
         pattern_arguments: Vec<CallArg<UntypedPattern>>,
@@ -1299,7 +1357,7 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                         && let Some(label) = &arg.label
                         && let Some(field) = field_map.fields.get(label)
                     {
-                        index = *field as usize
+                        index = *field as usize;
                     }
                 }
 
@@ -1377,7 +1435,7 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                                 location,
                                 name: name.clone(),
                                 variables: self.environment.local_value_names(),
-                                discarded_location: self
+                                discarded_locations: self
                                     .environment
                                     .discarded_names
                                     .get(&eco_format!("_{name}"))
@@ -1416,7 +1474,7 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                         location,
                         ReferenceKind::Unqualified,
                     ),
-                };
+                }
 
                 self.environment.increment_usage(&name);
                 let type_ = self.environment.instantiate(
@@ -1456,21 +1514,18 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
 
                 self.environment
                     .references
-                    .register_module_reference(module_name.clone());
+                    .register_module_reference_by_alias(module_name.clone());
 
-                let constructor =
-                    imported_module.values.get(&name).cloned().ok_or_else(|| {
-                        Error::UnknownModuleValue {
-                            location,
-                            module_name: module_name.clone(),
-                            name: name.clone(),
-                            value_constructors: imported_module.public_value_names(),
-                            type_with_same_name: imported_module
-                                .get_public_type(&name)
-                                .is_some(),
-                            context: ModuleValueUsageContext::ModuleAccess,
-                        }
-                    })?;
+                let constructor = imported_module.values.get(&name).cloned().ok_or_else(|| {
+                    Error::UnknownModuleValue {
+                        location,
+                        module_name: module_name.clone(),
+                        name: name.clone(),
+                        value_constructors: imported_module.public_value_names(),
+                        type_with_same_name: imported_module.get_public_type(&name).is_some(),
+                        context: ModuleValueUsageContext::ModuleAccess,
+                    }
+                })?;
 
                 // Calculate the location of just the name part (after "module.")
                 let name_location = SrcSpan::new(module_location.end + 1, location.end);
@@ -1496,7 +1551,10 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                         canonical.clone(),
                         &name,
                         name_location,
-                        ReferenceKind::Qualified,
+                        ReferenceKind::Qualified {
+                            module_alias: module_name.clone(),
+                            module_location,
+                        },
                     ),
                 };
 
@@ -1573,7 +1631,7 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                         feature_kind,
                         minimum_required_version: minimum_required_version.clone(),
                         wrongfully_allowed_version: lowest_allowed_version,
-                    })
+                    });
             }
         }
 
@@ -1615,7 +1673,7 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
             BitArraySize::Int { .. } | BitArraySize::Variable { .. } => (),
             BitArraySize::BinaryOperator { location, .. }
             | BitArraySize::Block { location, .. } => {
-                self.track_feature_usage(FeatureKind::ExpressionInSegmentSize, *location)
+                self.track_feature_usage(FeatureKind::ExpressionInSegmentSize, *location);
             }
         }
     }
@@ -1626,10 +1684,17 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
     /// bigger would result in the number being truncated.
     ///
     fn check_matched_int_is_in_js_bounds(&mut self, segment: &TypedPatternBitArraySegment) {
-        // This only makes sense to check on the js target
+        // This only makes sense to check on the js target.
+        if self.environment.target != Target::JavaScript {
+            return;
+        }
+        // And if the current function doesn't have a JavaScript external.
+        if self.current_function.has_javascript_external {
+            return;
+        }
         // And if the segment actually defines a variable that would end up
         // being truncated and that is an int!
-        if self.environment.target != Target::JavaScript || !segment.type_.is_int() {
+        if !segment.type_.is_int() {
             return;
         }
         let (Pattern::Assign { .. } | Pattern::Variable { .. }) = segment.value.as_ref() else {
@@ -1648,7 +1713,7 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
         };
 
         let unit = segment.unit();
-        let bits = size.clone() * unit;
+        let bits = size * unit;
 
         // If the size is above the JS limit we raise a warning.
         if bits > BigInt::from(52) {

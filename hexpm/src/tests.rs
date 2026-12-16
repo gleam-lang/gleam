@@ -1,4 +1,7 @@
-use std::{convert::TryFrom, io::Cursor};
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 The Gleam contributors
+
+use std::{assert_matches, convert::TryFrom, io::Cursor};
 
 use super::*;
 use serde_json::json;
@@ -73,6 +76,13 @@ fn revert_release_response_success() {
     let response = make_response(204, vec![]);
     let result = crate::api_revert_release_response(response).unwrap();
     assert_eq!(result, ());
+}
+
+#[test]
+fn revert_release_response_too_old_error() {
+    let response = make_response(422, r#"{"message":"Validation error(s)","status":422,"errors":{"inserted_at":"can only delete a release up to one hour after publication"}}"#.as_bytes().to_vec());
+    let result = crate::api_revert_release_response(response);
+    assert!(matches!(result, Err(ApiError::LateDeletion)));
 }
 
 #[test]
@@ -218,53 +228,41 @@ fn remove_key_response_success_200() {
 #[test]
 fn remove_docs_response_not_found() {
     let response = make_response(404, vec![]);
-    let result = crate::api_remove_docs_response(response).unwrap_err();
+    let result = crate::api_remove_docs_response(response);
 
-    match result {
-        ApiError::NotFound => (),
-        result => panic!("expected ApiError::NotFound got {result:?}"),
-    }
+    assert_matches!(result, Err(ApiError::NotFound));
 }
 
 #[test]
 fn remove_docs_response_rate_limited() {
     let response = make_response(429, vec![]);
-    let result = crate::api_remove_docs_response(response).unwrap_err();
+    let result = crate::api_remove_docs_response(response);
 
-    match result {
-        ApiError::RateLimited => (),
-        result => panic!("expected ApiError::RateLimited got {result:?}"),
-    }
+    assert_matches!(result, Err(ApiError::RateLimited));
 }
 
 #[test]
 fn remove_docs_response_invalid_key() {
-    let resp_body = json!({
+    let response_body = json!({
         "message": "invalid API key",
         "status": 401,
     });
-    let response = make_json_response(401, resp_body);
-    let result = crate::api_remove_docs_response(response).unwrap_err();
+    let response = make_json_response(401, response_body);
+    let result = crate::api_remove_docs_response(response);
 
-    match result {
-        ApiError::InvalidCredentials => (),
-        result => panic!("expected ApiError::InvalidApiKey got {result:?}"),
-    }
+    assert_matches!(result, Err(ApiError::InvalidCredentials));
 }
 
 #[test]
 fn remove_docs_response_forbidden() {
-    let resp_body = json!({
+    let response_body = json!({
         "message": "account is not authorized for this action",
         "status": 403,
     });
-    let response = make_json_response(403, resp_body);
-    let result = crate::api_remove_docs_response(response).unwrap_err();
+    let response = make_json_response(403, response_body);
+    let result = crate::api_remove_docs_response(response);
 
-    match result {
-        ApiError::Forbidden => (),
-        result => panic!("expected ApiError::Forbidden got {result:?}"),
-    }
+    assert_matches!(result, Err(ApiError::Forbidden));
 }
 
 #[test]
@@ -278,10 +276,13 @@ fn remove_docs_bad_package_name() {
 
     let config = Config::new();
 
-    match crate::api_remove_docs_request(package, version, &key, &config).unwrap_err() {
-        ApiError::InvalidPackageNameFormat(p) if p == package => (),
-        result => panic!("expected Err(ApiError::BadPackage), got {result:?}"),
-    }
+    let result = crate::api_remove_docs_request(package, version, &key, &config);
+
+    assert_matches!(
+        result,
+        Err(ApiError::InvalidPackageNameFormat(error_package))
+        if error_package == package
+    );
 }
 
 #[test]
@@ -320,12 +321,7 @@ fn publish_docs_request() {
 #[test]
 fn publish_docs_response_success() {
     let response = make_response(201, vec![]);
-    let result = crate::api_publish_docs_response(response);
-
-    match result {
-        Ok(()) => (),
-        result => panic!("expected Ok(()), got {result:?}"),
-    }
+    crate::api_publish_docs_response(response).unwrap();
 }
 
 #[test]
@@ -340,10 +336,13 @@ fn publish_docs_bad_package_name() {
 
     let config = Config::new();
 
-    match crate::api_publish_docs_request(package, version, tarball, &key, &config).unwrap_err() {
-        ApiError::InvalidPackageNameFormat(p) if p == package => (),
-        result => panic!("expected Err(ApiError::BadPackage), got {result:?}"),
-    }
+    let result = crate::api_publish_docs_request(package, version, tarball, &key, &config);
+
+    assert_matches!(
+        result,
+        Err(ApiError::InvalidPackageNameFormat(error_package))
+        if error_package == package
+    );
 }
 
 #[test]
@@ -358,10 +357,13 @@ fn publish_docs_bad_package_version() {
 
     let config = Config::new();
 
-    match crate::api_publish_docs_request(package, version, tarball, &key, &config).unwrap_err() {
-        ApiError::InvalidVersionFormat(v) if v == version => (),
-        result => panic!("expected ApiError::BadPackage, got {result:?}"),
-    }
+    let result = crate::api_publish_docs_request(package, version, tarball, &key, &config);
+
+    assert_matches!(
+        result,
+        Err(ApiError::InvalidVersionFormat(error_version))
+        if error_version == version
+    );
 }
 
 #[test]
@@ -369,10 +371,7 @@ fn publish_docs_response_not_found() {
     let response = make_response(404, vec![]);
     let result = crate::api_publish_docs_response(response);
 
-    match result {
-        Err(ApiError::NotFound) => (),
-        result => panic!("expected ApiError::NotFound, got {result:?}"),
-    }
+    assert_matches!(result, Err(ApiError::NotFound));
 }
 
 #[test]
@@ -380,33 +379,27 @@ fn publish_docs_response_rate_limit() {
     let response = make_response(429, vec![]);
     let result = crate::api_publish_docs_response(response);
 
-    match result {
-        Err(ApiError::RateLimited) => (),
-        result => panic!("expected ApiError::RateLimited, got {result:?}"),
-    }
+    assert_matches!(result, Err(ApiError::RateLimited));
 }
 
 #[test]
 fn publish_docs_response_invalid_api_key() {
-    let resp_body = json!({
+    let response_body = json!({
         "message": "invalid API key",
         "status": 401,
     });
-    let response = make_json_response(401, resp_body);
+    let response = make_json_response(401, response_body);
     let result = crate::api_publish_docs_response(response);
 
-    match result {
-        Err(ApiError::InvalidCredentials) => (),
-        result => panic!("expected Err(ApiError::InvalidApiKey), got {result:?}"),
-    }
+    assert_matches!(result, Err(ApiError::InvalidCredentials));
 }
 
 #[test]
 fn publish_docs_response_incorrect_totp_key() {
-    let resp_body = json!({
+    let response_body = json!({
         "status": 401,
     });
-    let mut response = make_json_response(401, resp_body);
+    let mut response = make_json_response(401, response_body);
     response.headers_mut().insert(
         "www-authenticate",
         "Bearer realm=\"hex\", error=\"invalid_totp\""
@@ -415,31 +408,26 @@ fn publish_docs_response_incorrect_totp_key() {
     );
     let result = crate::api_publish_docs_response(response);
 
-    match result {
-        Err(ApiError::IncorrectOneTimePassword) => (),
-        result => panic!("expected Err(ApiError::IncorrectOneTimePassword), got {result:?}"),
-    }
+    assert_matches!(result, Err(ApiError::IncorrectOneTimePassword));
 }
 
 #[test]
 fn publish_docs_response_forbidden() {
-    let resp_body = json!({
+    let response_body = json!({
         "message": "account is not authorized for this action",
         "status": 403,
     });
-    let response = make_json_response(403, resp_body);
+    let response = make_json_response(403, response_body);
     let result = crate::api_publish_docs_response(response);
 
-    match result {
-        Err(ApiError::Forbidden) => (),
-        result => panic!("expected Err(ApiError::Forbidden), got {result:?}"),
-    }
+    assert_matches!(result, Err(ApiError::Forbidden));
 }
 
 fn expected_package_exfmt() -> Package {
     Package {
         name: "exfmt".to_string(),
         repository: "hexpm".to_string(),
+        advisories: vec![],
         releases: vec![
             Release {
                 version: Version::try_from("0.0.0").unwrap(),
@@ -449,7 +437,7 @@ fn expected_package_exfmt() -> Package {
                     82, 48, 191, 145, 92, 172, 0, 108, 238, 71, 57, 23, 101, 177, 161, 83, 91, 182,
                     18, 232, 249, 225, 29, 12, 246, 5, 215, 165, 32, 57, 179, 110,
                 ],
-                meta: (),
+                security_advisories: vec![],
             },
             Release {
                 version: Version::try_from("0.1.0").unwrap(),
@@ -459,7 +447,7 @@ fn expected_package_exfmt() -> Package {
                     111, 246, 240, 176, 118, 229, 12, 15, 164, 61, 186, 3, 89, 106, 153, 225, 247,
                     52, 245, 8, 216, 139, 21, 232, 200, 16, 214, 59, 241, 188, 9, 6,
                 ],
-                meta: (),
+                security_advisories: vec![],
             },
             Release {
                 version: Version::try_from("0.2.0").unwrap(),
@@ -469,7 +457,7 @@ fn expected_package_exfmt() -> Package {
                     149, 9, 192, 229, 84, 162, 110, 207, 161, 43, 31, 0, 126, 168, 14, 243, 31, 43,
                     195, 238, 100, 91, 78, 100, 213, 181, 101, 154, 106, 168, 170, 107,
                 ],
-                meta: (),
+                security_advisories: vec![],
             },
             Release {
                 version: Version::try_from("0.2.1").unwrap(),
@@ -479,7 +467,7 @@ fn expected_package_exfmt() -> Package {
                     157, 229, 28, 212, 92, 249, 14, 240, 235, 104, 31, 12, 160, 199, 83, 195, 154,
                     105, 222, 37, 221, 80, 181, 183, 113, 240, 234, 107, 144, 85, 255, 65,
                 ],
-                meta: (),
+                security_advisories: vec![],
             },
             Release {
                 version: Version::try_from("0.2.2").unwrap(),
@@ -489,7 +477,7 @@ fn expected_package_exfmt() -> Package {
                     112, 250, 133, 189, 183, 192, 54, 218, 115, 55, 216, 97, 204, 201, 191, 168,
                     250, 133, 138, 252, 202, 240, 74, 197, 228, 235, 81, 18, 241, 7, 155, 38,
                 ],
-                meta: (),
+                security_advisories: vec![],
             },
             Release {
                 version: Version::try_from("0.2.3").unwrap(),
@@ -499,7 +487,7 @@ fn expected_package_exfmt() -> Package {
                     131, 20, 29, 160, 171, 124, 7, 125, 210, 88, 17, 189, 199, 49, 191, 190, 14,
                     162, 38, 247, 52, 176, 189, 17, 7, 188, 151, 152, 24, 64, 170, 29,
                 ],
-                meta: (),
+                security_advisories: vec![],
             },
             Release {
                 version: Version::try_from("0.2.4").unwrap(),
@@ -509,7 +497,7 @@ fn expected_package_exfmt() -> Package {
                     109, 162, 185, 169, 26, 4, 62, 60, 167, 54, 182, 161, 140, 197, 75, 113, 183,
                     117, 247, 201, 218, 228, 14, 160, 115, 157, 196, 51, 108, 16, 96, 217,
                 ],
-                meta: (),
+                security_advisories: vec![],
             },
             Release {
                 version: Version::try_from("0.3.0").unwrap(),
@@ -519,7 +507,7 @@ fn expected_package_exfmt() -> Package {
                     97, 50, 95, 212, 242, 59, 245, 177, 140, 78, 79, 180, 108, 174, 119, 176, 24,
                     80, 218, 152, 178, 227, 152, 242, 32, 126, 72, 67, 222, 0, 173, 170,
                 ],
-                meta: (),
+                security_advisories: vec![],
             },
             Release {
                 version: Version::try_from("0.4.0").unwrap(),
@@ -529,7 +517,7 @@ fn expected_package_exfmt() -> Package {
                     246, 178, 237, 214, 217, 158, 143, 52, 130, 186, 64, 50, 94, 175, 161, 81, 68,
                     186, 4, 73, 53, 226, 235, 144, 209, 84, 231, 136, 165, 119, 122, 126,
                 ],
-                meta: (),
+                security_advisories: vec![],
             },
             Release {
                 version: Version::try_from("0.5.0").unwrap(),
@@ -539,7 +527,7 @@ fn expected_package_exfmt() -> Package {
                     151, 86, 157, 218, 218, 131, 240, 119, 198, 216, 202, 240, 65, 17, 57, 228, 84,
                     252, 59, 207, 246, 49, 22, 21, 52, 47, 51, 139, 190, 9, 95, 109,
                 ],
-                meta: (),
+                security_advisories: vec![],
             },
         ],
     }
@@ -582,6 +570,18 @@ fn get_package_response_not_found() {
 }
 
 #[test]
+fn get_package_response_unauthorized() {
+    let response = make_response(401, vec![]);
+    let error = crate::repository_v2_get_package_response(
+        response,
+        std::include_bytes!("../test/public_key"),
+    )
+    .unwrap_err();
+
+    assert_eq!(error.summarise(), "Invalid authentication credentials");
+}
+
+#[test]
 fn get_package_from_bytes_ok() {
     let response_body = std::include_bytes!("../test/package_exfmt");
     let mut uncompressed = Vec::new();
@@ -601,7 +601,7 @@ fn get_package_from_bytes_ok() {
 
 #[test]
 fn get_package_from_bytes_malformed() {
-    // public key should not be a valid protobuf and should therefore fail
+    // Public key should not be a valid protobuf and should therefore fail
     let bytes = std::include_bytes!("../test/public_key").to_vec();
     let package_error = crate::repository_v2_package_parse_body(&bytes, &bytes)
         .expect_err("parsing failed to fail");
@@ -680,7 +680,7 @@ fn get_repository_versions_from_bytes_ok() {
 
 #[test]
 fn get_repository_versions_from_bytes_malformed() {
-    // public key should not be a valid protobuf and should therefore fail
+    // Public key should not be a valid protobuf and should therefore fail
     let bytes = std::include_bytes!("../test/public_key").to_vec();
     let versions_error =
         crate::repository_v2_get_versions_body(&bytes, &bytes).expect_err("parsing failed to fail");
@@ -720,10 +720,10 @@ fn get_repository_tarball_response_bad_checksum() {
     let checksum = vec![1, 2, 3, 4, 5];
 
     let response = make_response(200, tarball_bytes.to_vec());
-    let err = crate::repository_get_package_tarball_response(response, &checksum).unwrap_err();
+    let error = crate::repository_get_package_tarball_response(response, &checksum).unwrap_err();
 
     assert_eq!(
-        err.to_string(),
+        error.summarise(),
         "The downloaded data did not have the expected checksum"
     );
 }
@@ -733,9 +733,22 @@ fn get_repository_tarball_response_not_found() {
     let checksum = vec![1, 2, 3, 4, 5];
 
     let response = make_response(404, vec![]);
-    let err = crate::repository_get_package_tarball_response(response, &checksum).unwrap_err();
+    let error = crate::repository_get_package_tarball_response(response, &checksum).unwrap_err();
 
-    assert_eq!(err.to_string(), "Resource was not found");
+    assert_eq!(error.summarise(), "Resource was not found");
+}
+
+#[test]
+fn get_repository_tarball_response_rate_limited() {
+    let checksum = vec![1, 2, 3, 4, 5];
+
+    let response = make_response(429, vec![]);
+    let error = crate::repository_get_package_tarball_response(response, &checksum).unwrap_err();
+
+    assert_eq!(
+        error.summarise(),
+        "The rate limit for the Hex API has been exceeded"
+    );
 }
 
 #[test]
@@ -794,12 +807,12 @@ fn publish_package_response_success() {
 
 #[test]
 fn modify_package_late() {
-    let resp_body = json!({
+    let response_body = json!({
         "errors": {"inserted_at": "can only modify a release up to one hour after publication"},
         "message": "Validation error(s)",
         "status": 422,
     });
-    let response = make_json_response(422, resp_body);
+    let response = make_json_response(422, response_body);
     let result = crate::api_publish_package_response(response);
 
     match result {
@@ -810,12 +823,12 @@ fn modify_package_late() {
 
 #[test]
 fn not_replacing() {
-    let resp_body = json!({
+    let response_body = json!({
         "errors": {"inserted_at": "must include the --replace flag to update an existing release"},
         "message": "Validation error(s)",
         "status": 422,
     });
-    let response = make_json_response(422, resp_body);
+    let response = make_json_response(422, response_body);
     let result = crate::api_publish_package_response(response);
 
     match result {
@@ -826,12 +839,12 @@ fn not_replacing() {
 
 #[test]
 fn unknown_error_422() {
-    let resp_body = json!({
+    let response_body = json!({
         "errors": {"tar": "file too big: metadata.config"},
         "message": "Validation error(s)",
         "status": 422,
     });
-    let response = make_json_response(422, resp_body);
+    let response = make_json_response(422, response_body);
     let result = crate::api_publish_package_response(response);
 
     match result {
@@ -844,87 +857,6 @@ fn unknown_error_422() {
         }
         result => panic!("expected Err(ApiError::UnexpectedResponse), got {result:?}"),
     }
-}
-
-#[test]
-fn get_package_release_request() {
-    let config = Config::new();
-    let request = crate::api_get_package_release_request("clint", "0.0.1", None, &config);
-
-    assert_eq!(request.method(), http::Method::GET);
-    assert_eq!(request.uri().path(), "/api/packages/clint/releases/0.0.1");
-    assert_eq!(request.headers().get("accept").unwrap(), "application/json");
-}
-
-#[test]
-fn get_package_release_response_not_found() {
-    let response = make_response(404, vec![]);
-    let error = crate::api_get_package_release_response(response).unwrap_err();
-
-    assert!(error.is_not_found());
-}
-
-#[test]
-fn get_package_release_response_ok() {
-    let resp_body = json!({
-        "version": "0.0.1",
-        "checksum": "41C6781B5F4B986BCE14C3578D39C497BCB8427F1D36D8CDE5FCAA6E03CAE2B1",
-        "requirements": {
-            "plug": {
-                "requirement": "~>0.11.0",
-                "optional": false,
-                "app": "plug"
-            },
-            "cowboy": {
-                "requirement": "~>1.0.0",
-                "optional": false,
-                "app": "cowboy"
-            }
-        },
-        "meta": {
-            "app": "clint",
-            "build_tools": ["mix"]
-        }
-    });
-    let response = make_json_response(200, resp_body);
-    let resp = crate::api_get_package_release_response(response).unwrap();
-
-    assert_eq!(
-        resp,
-        Release {
-            version: Version::new(0, 0, 1),
-            requirements: [
-                (
-                    "plug".into(),
-                    Dependency {
-                        requirement: Range::new("~>0.11.0".into()).unwrap(),
-                        optional: false,
-                        app: Some("plug".into()),
-                        repository: None
-                    }
-                ),
-                (
-                    "cowboy".into(),
-                    Dependency {
-                        requirement: Range::new("~>1.0.0".into()).unwrap(),
-                        optional: false,
-                        app: Some("cowboy".into()),
-                        repository: None
-                    }
-                )
-            ]
-            .into(),
-            retirement_status: None,
-            outer_checksum: vec![
-                65, 198, 120, 27, 95, 75, 152, 107, 206, 20, 195, 87, 141, 57, 196, 151, 188, 184,
-                66, 127, 29, 54, 216, 205, 229, 252, 170, 110, 3, 202, 226, 177
-            ],
-            meta: ReleaseMeta {
-                app: "clint".into(),
-                build_tools: vec!["mix".into()]
-            }
-        }
-    )
 }
 
 #[test]
@@ -965,24 +897,27 @@ fn oauth_device_authorisation_request() {
 #[test]
 fn oauth_device_authorisation_response_success() {
     let client_id = "test-client-id".to_string();
-    let resp_body = json!({
+    let response_body = json!({
         "device_code": "device-code-123",
         "user_code": "USER-CODE",
         "verification_uri": "https://hex.pm/oauth/device",
         "interval": 5
     });
 
-    let response = make_json_response(200, resp_body);
-    let auth = crate::oauth_device_authorisation_response(client_id, response).unwrap();
+    let response = make_json_response(200, response_body);
+    let authorisation = crate::oauth_device_authorisation_response(client_id, response).unwrap();
 
-    assert_eq!(auth.user_code, "USER-CODE");
-    assert_eq!(auth.verification_uri, "https://hex.pm/oauth/device");
+    assert_eq!(authorisation.user_code, "USER-CODE");
+    assert_eq!(
+        authorisation.verification_uri,
+        "https://hex.pm/oauth/device"
+    );
 }
 
 #[test]
 fn oauth_device_authorisation_response_success_with_complete_uri() {
     let client_id = "test-client-id".to_string();
-    let resp_body = json!({
+    let response_body = json!({
         "device_code": "device-code-123",
         "user_code": "USER-CODE",
         "verification_uri": "https://hex.pm/oauth/device",
@@ -990,13 +925,13 @@ fn oauth_device_authorisation_response_success_with_complete_uri() {
         "interval": 5
     });
 
-    let response = make_json_response(200, resp_body);
-    let auth = crate::oauth_device_authorisation_response(client_id, response).unwrap();
+    let response = make_json_response(200, response_body);
+    let authorisation = crate::oauth_device_authorisation_response(client_id, response).unwrap();
 
-    assert_eq!(auth.user_code, "USER-CODE");
+    assert_eq!(authorisation.user_code, "USER-CODE");
     // When verification_uri_complete is present, it should be used instead
     assert_eq!(
-        auth.verification_uri,
+        authorisation.verification_uri,
         "https://hex.pm/oauth/device?user_code=USER-CODE"
     );
 }
@@ -1005,66 +940,67 @@ fn oauth_device_authorisation_response_success_with_complete_uri() {
 fn oauth_device_authorisation_response_default_interval() {
     let client_id = "test-client-id".to_string();
     // Response without "interval" field - should use default of 5 seconds
-    let resp_body = json!({
+    let response_body = json!({
         "device_code": "device-code-123",
         "user_code": "USER-CODE",
         "verification_uri": "https://hex.pm/oauth/device"
     });
 
-    let response = make_json_response(200, resp_body);
-    let auth = crate::oauth_device_authorisation_response(client_id, response).unwrap();
+    let response = make_json_response(200, response_body);
+    let authorisation = crate::oauth_device_authorisation_response(client_id, response).unwrap();
 
-    assert_eq!(auth.user_code, "USER-CODE");
-    assert_eq!(auth.verification_uri, "https://hex.pm/oauth/device");
+    assert_eq!(authorisation.user_code, "USER-CODE");
+    assert_eq!(
+        authorisation.verification_uri,
+        "https://hex.pm/oauth/device"
+    );
 }
 
 #[test]
 fn oauth_device_authorisation_response_rate_limited() {
     let client_id = "test-client-id".to_string();
     let response = make_response(429, vec![]);
-    let result = crate::oauth_device_authorisation_response(client_id, response).unwrap_err();
+    let result = crate::oauth_device_authorisation_response(client_id, response);
 
-    match result {
-        ApiError::RateLimited => (),
-        result => panic!("expected RateLimited, got {:?}", result),
-    }
+    assert_matches!(result, Err(ApiError::RateLimited));
 }
 
 #[test]
 fn oauth_device_authorisation_response_unexpected_status() {
     let client_id = "test-client-id".to_string();
-    let resp_body = json!({
+    let response_body = json!({
         "message": "Internal server error",
         "status": 500,
     });
-    let response = make_json_response(500, resp_body);
-    let result = crate::oauth_device_authorisation_response(client_id, response).unwrap_err();
+    let response = make_json_response(500, response_body);
+    let result = crate::oauth_device_authorisation_response(client_id, response);
 
-    match result {
-        ApiError::UnexpectedResponse(status, _) => {
-            assert_eq!(status, http::StatusCode::INTERNAL_SERVER_ERROR);
-        }
-        result => panic!("expected UnexpectedResponse, got {:?}", result),
-    }
+    assert_matches!(
+        result,
+        Err(ApiError::UnexpectedResponse(
+            http::StatusCode::INTERNAL_SERVER_ERROR,
+            _
+        ))
+    )
 }
 
 fn make_device_authorisation() -> crate::OAuthDeviceAuthorisation {
     let client_id = "test-client-id".to_string();
-    let resp_body = json!({
+    let response_body = json!({
         "device_code": "device-code-123",
         "user_code": "USER-CODE",
         "verification_uri": "https://hex.pm/oauth/device",
         "interval": 5
     });
-    let response = make_json_response(200, resp_body);
+    let response = make_json_response(200, response_body);
     crate::oauth_device_authorisation_response(client_id, response).unwrap()
 }
 
 #[test]
 fn poll_token_request() {
-    let auth = make_device_authorisation();
+    let authorisation = make_device_authorisation();
     let config = Config::new();
-    let request = auth.poll_token_request(&config);
+    let request = authorisation.poll_token_request(&config);
 
     assert_eq!(request.method(), http::Method::POST);
     assert_eq!(request.uri().path(), "/api/oauth/token");
@@ -1085,76 +1021,76 @@ fn poll_token_request() {
 
 #[test]
 fn poll_token_response_success() {
-    let mut auth = make_device_authorisation();
-    let resp_body = json!({
+    let mut authorisation = make_device_authorisation();
+    let response_body = json!({
         "access_token": "access-token-abc",
         "refresh_token": "refresh-token-xyz"
     });
-    let response = make_json_response(200, resp_body);
+    let response = make_json_response(200, response_body);
 
-    let result = auth.poll_token_response(response).unwrap();
+    let result = authorisation.poll_token_response(response);
 
-    match result {
-        crate::PollStep::Done(tokens) => {
-            assert_eq!(tokens.access_token, "access-token-abc");
-            assert_eq!(tokens.refresh_token, "refresh-token-xyz");
-        }
-        result => panic!("expected PollStep::Done, got {:?}", result),
-    }
+    assert_matches!(
+        result,
+        Ok(PollStep::Done(OAuthTokens {
+            access_token,
+            refresh_token,
+        }))
+        if access_token == "access-token-abc" && refresh_token == "refresh-token-xyz"
+    );
 }
 
 #[test]
 fn poll_token_response_authorization_pending() {
-    let mut auth = make_device_authorisation();
-    let resp_body = json!({
+    let mut authorisation = make_device_authorisation();
+    let response_body = json!({
         "error": "authorization_pending"
     });
-    let response = make_json_response(200, resp_body);
+    let response = make_json_response(200, response_body);
 
-    let result = auth.poll_token_response(response).unwrap();
+    let result = authorisation.poll_token_response(response);
 
-    match result {
-        crate::PollStep::SleepThenPollAgain(duration) => {
-            assert_eq!(duration, std::time::Duration::from_secs(5));
-        }
-        result => panic!("expected PollStep::SleepThenPollAgain, got {:?}", result),
-    }
+    assert_matches!(
+        result,
+        Ok(PollStep::SleepThenPollAgain(duration))
+        if duration == std::time::Duration::from_secs(5)
+    );
 }
 
 #[test]
 fn poll_token_response_slow_down() {
-    let mut auth = make_device_authorisation();
-    let resp_body = json!({
+    let mut authorisation = make_device_authorisation();
+    let response_body = json!({
         "error": "slow_down"
     });
-    let response = make_json_response(200, resp_body);
+    let response = make_json_response(200, response_body);
 
-    let result = auth.poll_token_response(response).unwrap();
+    let result = authorisation.poll_token_response(response);
 
-    match result {
-        crate::PollStep::SleepThenPollAgain(duration) => {
-            // Interval should be doubled from 5 to 10 seconds
-            assert_eq!(duration, std::time::Duration::from_secs(10));
-        }
-        result => panic!("expected PollStep::SleepThenPollAgain, got {:?}", result),
-    }
+    assert_matches!(
+        result,
+        Ok(PollStep::SleepThenPollAgain(duration))
+        // Interval should be doubled from 5 to 10 seconds
+        if duration == std::time::Duration::from_secs(10)
+    );
 }
 
 #[test]
 fn poll_token_response_unexpected_status() {
-    let mut auth = make_device_authorisation();
-    let resp_body = json!({
+    let mut authorisation = make_device_authorisation();
+    let response_body = json!({
         "message": "Internal server error",
         "status": 500,
     });
-    let response = make_json_response(500, resp_body);
+    let response = make_json_response(500, response_body);
 
-    let result = auth.poll_token_response(response).unwrap_err();
+    let result = authorisation.poll_token_response(response);
 
-    match result {
-        ApiError::UnexpectedResponse(status, _) => {
-            assert_eq!(status, http::StatusCode::INTERNAL_SERVER_ERROR);
-        }
-        result => panic!("expected UnexpectedResponse, got {:?}", result),
-    }
+    assert_matches!(
+        result,
+        Err(ApiError::UnexpectedResponse(
+            http::StatusCode::INTERNAL_SERVER_ERROR,
+            _
+        ))
+    );
 }

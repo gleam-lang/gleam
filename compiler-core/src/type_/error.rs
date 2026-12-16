@@ -1,9 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2020 The Gleam contributors
+
 use super::{
     FieldAccessUsage,
     expression::{ArgumentKind, CallKind},
 };
 use crate::{
-    ast::{BinOp, BitArraySegmentTruncation, Layer, SrcSpan, TodoKind},
+    ast::{BinOp, BitArraySegmentTruncation, Layer, TodoKind},
     build::Target,
     exhaustiveness::ImpossibleBitArraySegmentPattern,
     parse::LiteralFloatValue,
@@ -15,11 +18,13 @@ use hexpm::version::Version;
 use num_bigint::BigInt;
 #[cfg(test)]
 use pretty_assertions::assert_eq;
+use src_span::SrcSpan;
 use std::sync::Arc;
+use vec1::Vec1;
 
 /// Errors and warnings discovered when compiling a module.
 ///
-#[derive(Debug, Eq, PartialEq, Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Problems {
     errors: Vec<Error>,
     warnings: Vec<Warning>,
@@ -27,26 +32,27 @@ pub struct Problems {
 
 impl Problems {
     pub fn new() -> Self {
-        Default::default()
+        Self::default()
     }
 
     /// Sort the warnings and errors by their location.
     ///
     pub fn sort(&mut self) {
-        self.errors.sort_by_key(|e| e.start_location());
-        self.warnings.sort_by_key(|w| w.location().start);
+        self.errors.sort_by_key(|error| error.start_location());
+        self.warnings
+            .sort_by_key(|warning| warning.location().start);
     }
 
     /// Register an error.
     ///
     pub fn error(&mut self, error: Error) {
-        self.errors.push(error)
+        self.errors.push(error);
     }
 
     /// Register a warning.
     ///
     pub fn warning(&mut self, warning: Warning) {
-        self.warnings.push(warning)
+        self.warnings.push(warning);
     }
 
     /// Take all the errors, leaving an empty vector in its place.
@@ -164,7 +170,7 @@ pub enum Error {
         variables: Vec<EcoString>,
         /// If there's a discarded variable with the same name in the same scope
         /// this will contain its location.
-        discarded_location: Option<SrcSpan>,
+        discarded_locations: Option<Vec1<SrcSpan>>,
         type_with_name_in_scope: bool,
         /// Filled with the name of imported modules when the module has public value
         /// with the same name as this variable
@@ -175,6 +181,7 @@ pub enum Error {
         location: SrcSpan,
         name: EcoString,
         hint: UnknownTypeHint,
+        parameter_names: Vec<EcoString>,
     },
 
     /// This happens when someone writes `module_name.` with no type name after
@@ -238,7 +245,7 @@ pub enum Error {
         reason: UnsafeRecordUpdateReason,
     },
 
-    UnnecessarySpreadOperator {
+    RecordUpdateWithoutChanges {
         location: SrcSpan,
         arity: usize,
     },
@@ -704,11 +711,64 @@ pub enum Error {
     RecordUpdateVariantWithNoFields {
         location: SrcSpan,
     },
+
+    /// Redundantly prepending a list:
+    ///
+    /// ```gleam
+    /// const wibble = [1, 2]
+    ///
+    /// const wobble = [..wibble]
+    ///              // ^^^^^^^^ This prepending is redundant!
+    /// ```
+    ///
+    ListPrependWithoutElements {
+        location: SrcSpan,
+        /// We hold onto the location of the tail expression for the code action.
+        ///
+        /// ```gleam
+        /// const wibble = [..wobble]
+        ///                   ^^^^^^ here
+        /// ```
+        ///
+        tail_location: SrcSpan,
+    },
+
     /// When a constant contains a todo.
     /// Unlike todo _expressions_, todo constants are a compile time error: we
     /// want the developer to take care of them before they can run their code.
     TodoConstant {
         location: SrcSpan,
+    },
+    /// This happens when we use an invalid binary operator in a constant.
+    /// For example as of Gleam 1.18 float addition is not supported:
+    ///
+    /// ```gleam
+    /// pub const wibble = 1.1 +. 1.3
+    /// //                     ^^ Error!
+    /// ```
+    InvalidConstantBinaryOperator {
+        operator_start: u32,
+        operator: BinOp,
+    },
+
+    /// This happens when we try to use a private value from another module
+    /// from the same package. From another package an "unknown value"
+    /// error is unsed instead, to avoid sharing information about the
+    /// internals of the other package.
+    PrivateValueUse {
+        location: SrcSpan,
+        name: EcoString,
+        module_name: EcoString,
+    },
+
+    /// This happens when we try to use a private type from another module
+    /// from the same package. From another package an "unknown type"
+    /// error is unsed instead, to avoid sharing information about the
+    /// internals of the other package.
+    PrivateTypeUse {
+        location: SrcSpan,
+        name: EcoString,
+        module_name: EcoString,
     },
 }
 
@@ -807,8 +867,25 @@ pub enum VariableSyntax {
     Variable(EcoString),
     /// A variable from label shorthand syntax, which can be ignored with an underscore: `label: _`
     LabelShorthand(EcoString),
-    /// A variable from an assignment pattern, which can be ignored by removing `as name`,
-    AssignmentPattern,
+    /// A variable from an assignment pattern, which can be ignored by removing `as name`.
+    AssignmentPattern {
+        /// Assignment name.
+        name: EcoString,
+        /// Location of assignment from the end of the pattern to the end of
+        /// assignment itself, so it includes the `as` keyword.
+        /// For example,
+        ///
+        /// ```gleam
+        /// case x {
+        ///   []     as wibble -> todo
+        ///   //^^^^^^^^^^^^^^ This is location
+        ///
+        ///   [..] as wibble -> todo
+        ///   //  ^^^^^^^^^^ This is location
+        /// }
+        /// ```
+        location: SrcSpan,
+    },
     /// A variable generated by the compiler. This should never need to be ignored
     Generated,
 }
@@ -840,7 +917,9 @@ impl VariableOrigin {
             VariableSyntax::LabelShorthand(label) => Some(format!(
                 "You can ignore it with an underscore: `{label}: _`."
             )),
-            VariableSyntax::AssignmentPattern => Some("You can safely remove it.".to_string()),
+            VariableSyntax::AssignmentPattern { .. } => {
+                Some("You can safely remove it.".to_string())
+            }
             VariableSyntax::Generated => None,
         }
     }
@@ -849,6 +928,16 @@ impl VariableOrigin {
         Self {
             syntax: VariableSyntax::Generated,
             declaration: VariableDeclaration::Generated,
+        }
+    }
+
+    pub fn is_generated(&self) -> bool {
+        match self.syntax {
+            VariableSyntax::Generated => true,
+
+            VariableSyntax::Variable(..)
+            | VariableSyntax::LabelShorthand(..)
+            | VariableSyntax::AssignmentPattern { .. } => false,
         }
     }
 
@@ -862,6 +951,17 @@ impl VariableOrigin {
             | VariableDeclaration::Generated => false,
         }
     }
+
+    /// Return name of variable. If it was generated, `None` is returned.
+    pub fn name(&self) -> Option<EcoString> {
+        match &self.syntax {
+            VariableSyntax::Variable(name)
+            | VariableSyntax::LabelShorthand(name)
+            | VariableSyntax::AssignmentPattern { name, location: _ } => Some(name.clone()),
+
+            VariableSyntax::Generated => None,
+        }
+    }
 }
 
 #[derive(Debug, Eq, PartialEq, Clone, serde::Serialize, serde::Deserialize)]
@@ -870,7 +970,7 @@ pub enum Warning {
         kind: TodoKind,
         location: SrcSpan,
         type_: Arc<Type>,
-        names: Names,
+        names: Box<Names>,
     },
 
     ImplicitlyDiscardedResult {
@@ -1173,6 +1273,32 @@ pub enum Warning {
         location: SrcSpan,
         size: BigInt,
     },
+
+    PipeIntoCallWhichReturnsFunction {
+        location: SrcSpan,
+    },
+
+    EmptyStringBitArraySegment {
+        location: SrcSpan,
+    },
+    /// This happens when there's an explicit `Nil` pattern in a case expression
+    /// that's used like an if expression: that is, it is matching on the
+    /// literal Nil just to have something to match on and evaluate some guarded
+    /// conditions:
+    ///
+    /// ```gleam
+    /// case Nil {
+    ///   _ if wibble -> todo
+    ///   Nil if wobble -> todo
+    /// //^^^ We want to have a consistent style and only use `_` here, so the
+    /// //    warning will be raised on this pattern.
+    ///   _ -> todo
+    /// }
+    /// ```
+    ///
+    NilPatternInCaseUsedLikeAnIf {
+        location: SrcSpan,
+    },
 }
 
 #[derive(Debug, Eq, PartialEq, Clone, serde::Serialize, serde::Deserialize)]
@@ -1315,7 +1441,7 @@ impl Error {
             | Error::UnknownRecordField { location, .. }
             | Error::IncorrectArity { location, .. }
             | Error::UnsafeRecordUpdate { location, .. }
-            | Error::UnnecessarySpreadOperator { location, .. }
+            | Error::RecordUpdateWithoutChanges { location, .. }
             | Error::IncorrectTypeArity { location, .. }
             | Error::TypeUsedAsAConstructor { location, .. }
             | Error::CouldNotUnify { location, .. }
@@ -1380,10 +1506,17 @@ impl Error {
             | Error::RecordUpdateVariantWithNoFields { location }
             | Error::QualifiedTypeMissingName { location }
             | Error::TodoConstant { location }
-            | Error::LowercaseBoolPattern { location } => location.start,
+            | Error::LowercaseBoolPattern { location }
+            | Error::PrivateValueUse { location, .. }
+            | Error::PrivateTypeUse { location, .. }
+            | Error::ListPrependWithoutElements {
+                location,
+                tail_location: _,
+            } => location.start,
             Error::UnknownLabels { unknown, .. } => {
                 unknown.iter().map(|(_, s)| s.start).min().unwrap_or(0)
             }
+            Error::InvalidConstantBinaryOperator { operator_start, .. } => *operator_start,
             Error::ReservedModuleName { .. } => 0,
             Error::KeywordInModuleName { .. } => 0,
         }
@@ -1406,6 +1539,7 @@ impl Warning {
     pub(crate) fn location(&self) -> SrcSpan {
         match self {
             Warning::Todo { location, .. }
+            | Warning::NilPatternInCaseUsedLikeAnIf { location }
             | Warning::ImplicitlyDiscardedResult { location, .. }
             | Warning::UnusedLiteral { location, .. }
             | Warning::UnusedValue { location, .. }
@@ -1444,7 +1578,9 @@ impl Warning {
             }
             | Warning::RedundantComparison { location, .. }
             | Warning::JavaScriptBitArrayUnsafeInt { location, .. }
-            | Warning::UnusedRecursiveArgument { location, .. } => *location,
+            | Warning::UnusedRecursiveArgument { location, .. }
+            | Warning::PipeIntoCallWhichReturnsFunction { location }
+            | Warning::EmptyStringBitArraySegment { location } => *location,
         }
     }
 
@@ -1490,7 +1626,7 @@ pub fn convert_get_value_constructor_error(
             location,
             name,
             variables,
-            discarded_location: None,
+            discarded_locations: None,
             type_with_name_in_scope,
             possible_modules,
         },
@@ -1565,18 +1701,25 @@ pub enum UnknownTypeConstructorError {
         type_constructors: Vec<EcoString>,
         imported_type_as_value: bool,
     },
+
+    PrivateModuleType {
+        name: EcoString,
+        module_name: EcoString,
+    },
 }
 
 pub fn convert_get_type_constructor_error(
     error: UnknownTypeConstructorError,
     location: &SrcSpan,
     module_location: Option<SrcSpan>,
+    parameter_names: Vec<EcoString>,
 ) -> Error {
     match error {
         UnknownTypeConstructorError::Type { name, hint } => Error::UnknownType {
             location: *location,
             name,
             hint,
+            parameter_names,
         },
 
         UnknownTypeConstructorError::Module { name, suggestions } => Error::UnknownModule {
@@ -1597,6 +1740,14 @@ pub fn convert_get_type_constructor_error(
             type_constructors,
             value_with_same_name: imported_type_as_value,
         },
+
+        UnknownTypeConstructorError::PrivateModuleType { name, module_name } => {
+            Error::PrivateTypeUse {
+                location: *location,
+                name,
+                module_name,
+            }
+        }
     }
 }
 

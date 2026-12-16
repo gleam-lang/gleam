@@ -1,501 +1,605 @@
+<!--
+  SPDX-License-Identifier: Apache-2.0
+  SPDX-FileCopyrightText: 2020 The Gleam contributors
+-->
+
 # Changelog
 
 ## Unreleased
 
 ### Compiler
 
+- The compiler will now show "Unused variable" warning for each of alternative
+  patterns.
+  ([Andrey Kozhev](https://github.com/ankddev))
+
+- The compiler is now fault tolerant when providing an error for a redundant list
+  prepend like `[..wobble]`.
+  ([0xda157](https://github.com/0xda157))
+
+- The compiler now records the absolute path of their original Gleam source file
+  in their compile info, so debuggers and other BEAM tools can find it.
+  ([John Downey](https://github.com/jtdowney))
+
+- The compile now emits nicer error messages when one forgets to put a comma in
+  between the fields of record declarations. For example this piece of code:
+
+  ```gleam
+  pub type User {
+    User(
+      name: String
+      //          ^ record fields are separated by commas, we've forgotten one
+      //            here!
+      email: String
+    )
+  }
+  ```
+
+  Will produce the following error message, pointing to where the comma is
+  expected:
+
+  ```
+  error: Syntax error
+    ┌─ /Users/giacomocavalieri/Desktop/prova/src/prova.gleam:6:7
+    │
+  3 │       name: String
+    │                   - Did you forget a `,` here?
+    ·
+  6 │       email: String
+    │       ^^^^^ I was not expecting this
+
+  Found a name, expected one of:
+  - `)`
+  - `,`
+  ```
+
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
+- The inference of tuple access is now fault tolerant, meaning that an error
+  with a tuple index will not stop the language server from providing code
+  actions and hover hints for the accessed value.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
+- The compiler now ignores the `ERL_AFLAGS`, `ERL_FLAGS`, and `ERL_ZFLAGS`
+  environment variables when compiling Erlang code, so flags meant for running
+  your application no longer affect compilation.
+  ([John Downey](https://github.com/jtdowney))
+
+- The compiler's analysis of code that uses constants has been optimised. This
+  code will now compile faster and use less memory to compile for each constant
+  used.
+  ([Alistair Smith](https://github.com/alii))
+
+- The compiler now generates slightly smaller code for tail-recursive functions
+  JavaScript target.
+  ([rebecca](https://tangled.org/becca.monster))
+
 - Qualified constants can now be referenced inside a bit array size segment
   pattern.
   ([Leo Oliveira](https://github.com/13dev))
 
-### Bug Fixes
-
-- Fixed a bug where the "Convert to case" code action would silently fail for
-  every inexhaustive `let` assignment in a module other than the first one.
-  ([John Downey](https://github.com/jtdowney))
-
-## v1.17.0-rc1 - 2026-05-23
-
-### Compiler
-
-- The compiler now suggest public values from imported modules when the variable
-  is unknown. These values are suggested based on name and arity.
-
-  Considering this program:
-
-  ```gleam
-  import gleam/io
-
-  pub fn main() -> Nil {
-    println("Hello, World!")
-  }
-  ```
-
-  The compiler will display this error message:
-
-  ```text
-    error: Unknown variable
-    ┌─ /path/to/project/src/project.gleam:4:3
-    │
-  4 │   println("Hello, World!")
-    │   ^^^^^^^
-
-  The name `println` is not in scope here.
-  Did you mean one of these:
-
-      - io.println
-  ```
-
-  ([raphrous](https://github.com/realraphrous))
-
-- The inference of record update expressions is now more fault tolerant: if
-  there's an error in the record being updated, the compiler can still able to
-  analyse the fields that are being provided.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- The inference of clause guards is now more fault tolerant: if there's an error
-  in a part of the guard expression, the compiler can still able to analyse the
-  rest of the guard rather than stopping at the first error.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- It is now possible to use the `todo` keyword in constants, this will result in
-  an helpful error message rather than a syntax error.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- The compiler now prints correctly qualified or aliased type names when
-  printing warnings. For example:
-
-  ```gleam
-  import user
-
-  pub fn main() {
-    user.to_string(todo)
-    |> io.println
-  }
-  ```
-
-  Will produce the following warning:
-
-  ```
-  warning: Todo found
-    ┌─ /src/warning/wrn.gleam:4:19
-    │
-  4 │     user.to_string(todo)
-    │                    ^^^^ This code is incomplete
-
-  This code will crash if it is run. Be sure to finish it before
-  running your program.
-
-  Hint: I think its type is `user.User`.
-  ```
-
-  Notice how the type hint is correctly qualified for the module the warning is
-  raised in.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- When writing a constant record with an empty arguments list the compiler will
-  no longer stop to analyse the entire module.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- The compiler now normalizes remaining-bytes bit-array checks for the
-  JavaScript backend so `(bitSize - c) % 8 === 0` becomes `bitSize % 8 === 0`
-  when the constant offset `c` is congruent modulo 8. This produces more uniform
-  generated code for byte-aligned patterns.
-  ([Daniele Scaratti](https://github.com/lupodevelop))
-
-- The code generated for destructuring exhaustive patterns with `let` is now
-  less verbose on the JavaScript target.
-
-  ([Gavin Morrow](https://github.com/gavinmorrow))
-
 ### Build tool
 
-- The `gleam dev` command now accepts the `--no-print-progress` flag. When this
-  flag is passed, no progress information is printed.
+- The GitHub Actions workflow generated by `gleam new` now disables all
+  permissions at the workflow level, rather than relying on GitHub's default.
+  This way workflows cannot accidentally provide excessive credentials to their
+  individual jobs.
+  Specific [job-level permissions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#example-setting-the-github_token-permissions-for-one-job-in-a-workflow)
+  can still be set if needed.
   ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
 
-- Tables in the generated docs now look better on smaller screens.
+- The build tool no longer allows publishing 0.x.y packages.
+  It will now prompt to publish a release candidate or use Git dependencies
+  instead: https://gleam.run/documentation/gleam-toml-reference/#Git-dependencies.
   ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
 
-- The comment in `manifest.toml` now instructs the user to include it in their
-  source control repository.
+- `gleam new` now has an option to skip the creation of a README file, through
+  the `--skip-readme` option.
+  ([Pedro Francisco](https://github.com/mine-tech-oficial))
+
+- `gleam remove` now rejects invalid package names with an error explaining
+  naming rules, instead of stating that the package is not a dependency.
+  Trying to remove `gleam_otp@1` now suggests the matching dependency
+  `gleam_otp`, if there is one.
+  ([Tom Voet](https://github.com/tomvoet))
+
+- When Hex dependencies change version the build tool now prints a link to the
+  diff on Hex, making it easier to review and audit dependency updates.
+  ([Manas Ganesh Dasari](https://github.com/ManasDasri))
+
+- The Hex files page will now be used for the view-source link in generated
+  documentation when the package's source repository uses an unknown forge or
+  is not set.
+  ([Alex Hinde](https://github.com/apex-hinde))
+
+- The Hex credentials file is now written with read-write permissions for the
+  owner only (0600 on Unix), preventing other users from reading it.
+  ([bala-bhargav](https://github.com/bala-bhargav))
+
+- Package resolution now prints a message if any of the resolved versions have
+  open advisories or retirements.
+  ([Andrey Kozhev](https://github.com/ankddev) and
   ([Louis Pilfold](https://github.com/lpil))
 
-- The `gleam deps outdated` command now always prints a summary showing how many
-  packages have newer versions available. For example:
+- The new `gleam audit` command displays any retirements or advisories for the
+  package's dependencies, exiting non-zero if any are present.
+  ([Andrey Kozhev](https://github.com/ankddev) and
+  ([Louis Pilfold](https://github.com/lpil))
+
+- The build tool now reads a Hex dependency's application name and build
+  tools from the package itself instead of the Hex API, avoiding API rate
+  limits when resolving dependencies.
+  ([John Downey](https://github.com/jtdowney))
+
+- When running `gleam publish`, the build tool will compare the published version
+  with the previous version of the library and print a warning if the change in
+  package version (major, minor, or patch) does not reflect the change in the
+  package's API. For example:
 
   ```txt
-  $ gleam deps outdated
-  1 of 12 packages have newer versions available.
+  $ gleam publish
 
-  Package       Current  Latest
-  -------       -------  ------
-  gleam_stdlib  0.70.0   0.71.0
+  You are about to publish a release which makes a minor version bump.
+
+  Based on changes to the public API in this version, this should be a major
+  version bump instead, meaning the next version should be v2.0.0. Unless you
+  have a very good reason, you should follow semantic versioning for your
+  package.
+
+  Changes:
+
+  - pub type Error {
+  -   InvalidInput
+  -   FileNotFound
+  - }
+  + pub type Error {
+  +   InvalidInput
+  +   FileNotFound
+  +   ApiError
+  + }
+
+  - pub fn get_value(String) -> Result(String, Nil)
+  + pub fn get_value(String, Int) ->  Result(String, Nil)
+
+  The target support for initialise has changed:
+  - Erlang, JavaScript
+  + JavaScript
   ```
 
-  When no packages are outdated, only the summary line is printed:
-
-  ```txt
-  $ gleam deps outdated
-  0 of 12 packages have newer versions available.
-  ```
-
-  ([Daniele Scaratti](https://github.com/lupodevelop))
-
-- The package manager now has a specific error and automatic re-authentication
-  flow for when a Hex session has been revoked or has expired.
-  ([Sahil Upasane](https://github.com/404salad))
-
-- New packages are created requesting Erlang/OTP version 29 on GitHub actions.
-  ([Louis Pilfold](https://github.com/lpil))
-
-- `gleam publish` will now better discover Git repository in monorepos. This
-  improves suggestions to push a tag, if it doesn't exists.
-  ([Andrey Kozhev](https://github.com/ankddev))
-
-- The `gleam export escript` command has been added for the creation of
-  [escripts](https://www.erlang.org/doc/apps/erts/escript_cmd.html), BEAM
-  programs bundled into a single file.
-  ([Louis Pilfold](https://github.com/lpil))
+  ([Surya Rose](https://github.com/GearsDatapacks))
 
 ### Language server
 
-- The language server now offers a "Fill labels" code action on constants to
-  automatically fill in the missing labelled arguments from a record
-  constructor. For example:
-
-  ```gleam
-  pub type Pokemon {
-    Pokemon(number: Int, name: String, hp: Int)
-  }
-
-  pub const cleffa = Pokemon(number: 173)
-  ```
-
-  In this code snippet we haven't specified the `name` and `hp` fields, that's
-  an error! Triggering the "Fill labels" code action will result in the
-  following:
-
-  ```gleam
-  pub const cleffa = Pokemon(number: 173, name: todo, hp: todo)
-  ```
-
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- When hovering a record update expression, the language server can now show the
-  fields that are not being updated. For example:
-
-  ```gleam
-  pub type Person {
-    Person(name: String, age: Int)
-  }
-
-  pub fn happy_birthday_mom() {
-    let mom = Person(name: "Antonella", age: 60)
-    Person(..mom, age: 61)
-    //     ^^^^^ Hovering this will show:
-    //           Unchanged fields:
-    //           - name
-  }
-  ```
-
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- The language server can now help with completions when typing a list's tail:
-
-  ```gleam
-  pub fn main() {
-    let things_i_like = ["Gleam", "Ice Cream"]
-    ["Dogs", ..t|]
-    //          ^ Can now suggest a completion for `things_i_like`
-  }
-  ```
-
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- The language server can now help with completions when typing a record update:
-
-  ```gleam
-  pub type User {
-    User(name: String, likes: List(String))
-  }
-
-  pub fn set_name(user: User, name: String) -> User {
-    User(..u|)
-    //      ^ Can now suggest a completion for `user`
-  }
-  ```
-
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- The language server now has a code action to remove a redundant record update.
-  For example:
-
-  ```gleam
-  pub type User {
-    User(name: String, likes: List(String))
-  }
-
-  pub fn main() {
-    let lucy = User(name: "Lucy", likes: ["Gleam", "Ice Cream"])
-    let jak = User(..lucy, name: "Jak", likes: ["Gleam", "Dogs"])
-    //             ^^^^^^ This record update is not needed!
-  }
-  ```
-
-  This record update is not actually needed and will raise a warning, all fields
-  are already specified. Triggering the code action anywhere on the expression
-  will remove the unnecessary update:
-
-  ```gleam
-  pub type User {
-    User(name: String, likes: List(String))
-  }
-
-  pub fn main() {
-    let lucy = User(name: "Lucy", likes: ["Gleam", "Ice Cream"])
-    let jak = User(name: "Jak", likes: ["Gleam", "Dogs"])
-  }
-  ```
-
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- When using the wrong operator in a guard, the language server can now suggest
-  and apply an automatic fix. For example:
-
-  ```gleam
-  pub fn categorise() {
-    case pokemon {
-      Pokemon(name:, ..) if name == "rai" + "chu" -> todo
-      _ -> todo
-    }
-  }
-  ```
-
-  Gleam has no operator overloading, and the operator used to join strings is
-  `<>`, not `+`. The language server can automatically fix this common mistake.
-  Triggering the code action on the guard will replace `+` with `<>`.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- The language server now presents quick fix code actions before refactoring
-  ones.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- The language server now allows to further pattern match on a discard by
-  replacing it with the patterns it is discarding.
-  For example:
-
-  ```gleam
-  pub fn list_names(x: Result(List(String), Nil)) {
-    case x {
-      Error(Nil) -> io.println("no names")
-      Ok(_) -> todo
-      // ^ Triggering the code action here
-    }
-  }
-  ```
-
-  Triggering the code action will result in the following code:
-
-  ```gleam
-  pub fn list_names(x: Result(List(String), Nil)) {
-    case x {
-      Error(Nil) -> io.println("no names")
-      Ok([]) -> todo
-      Ok([first, ..rest]) -> todo
-    }
-  }
-  ```
-
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- The "Generate variant" code action now automatically adds an import to use the
-  generated variant if it is generated in a module from the different one.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- The language server no longer shows completions for deprecated values from
-  dependencies.
+- The language server will now offer "Discard unused variable" on each of
+  alternative patterns.
   ([Andrey Kozhev](https://github.com/ankddev))
 
-- The language server now offers a code action to create unknown modules
-  when an import is added for a module that doesn't exist.
-  For example, if `import wobble/woo` is added to `src/wiggle.gleam`,
-  then a code action to create `src/wobble/woo.gleam` will be presented
-  when triggered over `import wobble/woo`.
-  ([Cory Forsstrom](https://github.com/tarkah))
-
-- The language server now supports finding references when triggered on an
-  aliased import. For example, in the following snippet, moving the cursor
-  over `log` and triggering "find references" will show all references of
-  `io.println()`.
+- The language now offers a code action to undiscard discarded variables to fix
+  invalid code:
 
   ```gleam
-  import gleam/io.{println as log}
-  fn main() {
-    log("Hello, world!")
-  //^^^ trigger here
+  pub fn greet(_name: String) {
+    io.println(name)
   }
   ```
 
-  ([Gavin Morrow](https://github.com/gavinmorrow))
+  Using `name` here produces an error: the `_name` argument is discarded!
+  Triggering the code action on `name` will automatically change `_name` to
+  `name`.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
 
-- The language server now supports `textDocument/documentHighlight` anywhere
-  that `textDocument/references` is available.
-
-  For example, triggering it with the cursor over any instance of `vec` will
-  result in all of the instances of it being highlighted.
+- The "merge case branches" code action can now merge branches defining
+  different variables:
 
   ```gleam
-  fn to_cartesian(vec) {
-  //              ^^^
-    let x = vec.rho * cos(vec.theta)
-    //      ^^^           ^^^
-    let y = vec.rho * sin(vec.theta)
-    //      ^^^           ^^^
-    #(x, y)
+  pub fn is_scatterplot(plot: Plot) -> Bool {
+    case plot {
+      Scatterplot(points:) -> todo
+
+      // If we try and merge all the branches below:
+      Line(points:) -> todo
+      VerticalBars(bars:) -> todo
+      HeatMap(squares:) -> todo
+      HorizontalBand(from:, to:) -> todo
+    }
   }
   ```
 
-  ([Gavin Morrow](https://github.com/gavinmorrow))
+  The variables that are not shared by all branches will be automatically
+  ignored to produce valid Gleam code. In the example above, this is what the
+  code would look like:
+
+  ```gleam
+  pub fn is_scatterplot(plot: Plot) -> Bool {
+    case plot {
+      Scatterplot(points:) -> todo
+
+      // If we try and merge all the branches below:
+      Line(points: _)
+      | VerticalBars(bars: _)
+      | HeatMap(squares: _)
+      | HorizontalBand(from: _, to: _) -> todo
+    }
+  }
+  ```
+
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
+- The language server now allows to find references of `echo`. For example,
+
+  ```gleam
+  pub fn wibble(woo) {
+    echo woo
+  //^^^^
+    echo wobble(woo)
+  //^^^^
+  }
+
+  pub fn wobble(woo) {
+    echo woo
+  //^^^^
+  }
+  ```
+
+  When triggering on any of denoted places, it will show all usages.
+  ([Andrey Kozhev](https://github.com/ankddev))
+
+- The language server now allows to highlight all `echo` in file. For example,
+
+  ```gleam
+  pub fn wibble(woo) {
+    echo woo
+  //^^^^
+    echo wobble(woo)
+  //^^^^
+  }
+
+  pub fn wobble(woo) {
+    echo woo
+  //^^^^
+  }
+  ```
+
+  If this feature is enabled in your editor, hovering any of denoted places will
+  highlight all of them.
+  ([Andrey Kozhev](https://github.com/ankddev))
+
+- The language server now allows to find references of `todo`. For example,
+
+  ```gleam
+  pub const wubble = todo
+  //                 ^^^^
+
+  pub fn wibble() {
+    todo as "unimplemented yet"
+  //^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  }
+
+  pub fn empty() {}
+  //^^^^^^^^^^^^ Empty functions are shown too!
+
+  pub fn block() {
+    {}
+  //^^ And empty blocks too!
+  }
+  ```
+
+  When triggering on any of denoted places, it will show all usages.
+  ([Andrey Kozhev](https://github.com/ankddev))
+
+- The language server now allows to highlight all `todo` in file. For example,
+
+  ```gleam
+  pub const wubble = todo
+  //                 ^^^^
+
+  pub fn wibble() {
+    todo as "unimplemented yet"
+  //^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  }
+
+  pub fn empty() {}
+  //^^^^^^^^^^^^ Empty functions are highlighted too!
+
+  pub fn block() {
+    {}
+  //^^ And empty blocks too!
+  }
+  ```
+
+  If this feature is enabled in your editor, hovering any of denoted places will
+  highlight all of them.
+  ([Andrey Kozhev](https://github.com/ankddev))
+
+- The language server now allows to find references of `panic`. For example,
+
+  ```gleam
+  pub fn wibble() {
+    panic
+  //^^^^^
+  }
+
+  pub fn wobble() {
+    panic as "unimplemented"
+  //^^^^^^^^^^^^^^^^^^^^^^^^
+  }
+  ```
+
+  When triggering on any of denoted places, it will show all usages.
+  ([Andrey Kozhev](https://github.com/ankddev))
+
+- The language server now allows to highlight all `panic` in file. For example,
+
+  ```gleam
+  pub fn wibble() {
+    panic
+  //^^^^^
+  }
+
+  pub fn wobble() {
+    panic as "unimplemented"
+  //^^^^^^^^^^^^^^^^^^^^^^^^
+  }
+  ```
+
+  If this feature is enabled in your editor, hovering any of denoted places will
+  highlight all of them.
+  ([Andrey Kozhev](https://github.com/ankddev))
+
+- The language server can now offer a "Remove redundant list prepend" code
+  action, for example:
+
+  ```gleam
+  const wibble = [1, 2]
+  const wobble = [..wibble]
+               // ^^^^^^^^ Trigger code action here
+  ```
+
+  becomes
+
+  ```gleam
+  const wibble = [1, 2]
+  const wobble = wibble
+  ```
+
+  ([0xda157](https://github.com/0xda157))
+
+- Previously, running the "Generate to-JSON function" code action on
+  an `Option` type would have generated something like this:
+
+  ```gleam
+  #("wibble", case wibble {
+    option.None -> json.null()
+    option.Some(value) -> json.int(value)
+  })
+  ```
+
+  Now, it generates:
+
+  ```gleam
+  #("wibble", json.nullable(wibble, json.int))
+  ```
+
+  ([Lucy McPhail](https://github.com/lucymcphail))
+
+- The language server now offers a new code action to extract a group of fields
+  from a custom type variant into a new type. For example:
+
+  ```gleam
+  pub type NewsPost {
+    NewsPost(
+      title: String,
+      subtitle: String,
+      published: calendar.Date,
+      author_name: String,
+    //^^^^^^^^^^^^^^^^^^^^
+      author_url: String,
+    //^^^^^^^^^^^^^^^^^^^ Trigger code action on these fields
+    )
+  }
+  ```
+
+  Becomes:
+
+  ```gleam
+  pub type NewsPost {
+    NewsPost(
+      title: String,
+      subtitle: String,
+      published: calendar.Date,
+      author: Author,
+    )
+  }
+
+  pub type Author {
+    Author(name: String, url: String)
+  }
+  ```
+
+  ([Surya Rose](https://github.com/GearsDatapacks))
+
+- The language server now offers autocompletion for the `@deprecated`,
+  `@external`, and `@internal` attribute names.
+  ([Max Wilhelmsson](https://github.com/Maoxen))
+
+- The language server will now stop analysing packages when all Gleam files
+  from the package have been closed, freeing used memory and clearing any
+  remaining diagnostics.
+  ([TrippleCCC](https://github.com/TrippleCCC))
+
+- The language server's "Generate type" code action now places generated
+  types below the location of the "Unknown type" error for type aliases
+  and custom types, and above for functions and constants. For example:
+
+  ```gleam
+  type Wibble {
+    Wibble(Wobble(Int))
+        // ^^^^^^^^^^^ Trigger code action here
+  }
+  ```
+
+  becomes
+
+  ```gleam
+  type Wibble {
+    Wibble(Wobble)
+  }
+
+  type Wobble(a)
+  ```
+
+  whereas
+
+  ```gleam
+  fn wibble(argument: Wobble(Int)) {
+                   // ^^^^^^^^^^^ Trigger code action here
+    todo
+  }
+  ```
+
+  becomes
+
+  ```gleam
+  type Wobble(a)
+
+  fn wibble(argument: Wobble(Int)) {
+    todo
+  }
+  ```
+
+  ([Oscar Stevens](https://github.com/ostev))
+
+- The language server now offers to remove an unqualified import when hovering
+  over the import. For example:
+
+  ```gleam
+  import gleam/option.{type Option, Some}
+                         // ^^^^^^ Trigger "Remove unqualified import of Option" here
+
+  pub fn wibble() -> Option(Int) {
+    Some(1)
+  }
+  ```
+
+  becomes
+
+  ```gleam
+  import gleam/option.{Some}
+
+  pub fn wibble() -> option.Option(Int) {
+    Some(1)
+  }
+  ```
+
+  ([0xda157](https://github.com/0xda157))
 
 ### Formatter
 
-### Releases
+- The formatter now inserts `todo`s after comments in an empty function body,
+  instead of placing it before the comments.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
 
-- A `gleam-licences.html` is now included with each release, detailing the
-  licences of the used dependencies.
-  ([Louis Pilfold](https://github.com/lpil))
+- The formatter now allows leaving an empty line in between the fields of a
+  record constructor rather than getting rid of all empty lines.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
 
 ### Bug fixes
 
-- Fixed a bug where `gleam remove` would fail with a confusing File IO error
-  if `manifest.toml` didn't exist yet (e.g. in a freshly-created project or
-  after the manifest had been deleted).
-  ([Charlie Tonneslan](https://github.com/c-tonneslan))
-
-- Fixed a bug where the build tool would check for new major versions of a local
-  or git dependency on Hex when running `gleam update`.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the "pattern match on value" code action would generate
-  invalid code when used on a `let` assignment on the right hand side of another
-  `let` assignment.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the compiler wouldn't track the minimum required version
-  when using list prepending in constants.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the language server wouldn't let one extract record
-  constructors as variables.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the language server would suggest completions for values
-  from the language's prelude, even though their types were incompatible with
-  the current context.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the language server would suggest the "wrap in anonymous"
-  code action even when not hovering directly over a function.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the language server would suggest the "wrap in anonymous"
-  code action when hovering over a record update.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the compiler would generate invalid code for guards using
-  lists with a tail.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the language server would suggest the "convert to case" code
-  action even when not explicitly hovering an inexhaustive let assignment.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the language server would suggest the "add missing pattern"
-  code action even when not explicitly hovering an inexhaustive case expression.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the language server would suggest the "unqualify" code
-  action even when not explicitly hovering a qualified value.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the language server would suggest the "qualify" code
-  action even when not explicitly hovering an unqualified type or constructor.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the language server would suggest the "generate dynamic
-  decoder" code action even when not explicitly hovering a custom type.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the language server would suggest the "generate json
-  encoder" code action even when not explicitly hovering a custom type.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the language server would suggest the "missing type
-  parameter" code action even when not explicitly hovering a custom type.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the language server would suggest the "unwrap anonymous
-  function" code action even when not explicitly hovering a custom type.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the language server would suggest the "extract function"
-  code action even when selecting multiple branches of a case expression, or
-  patterns and guards of a case arm.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the compiler would not warn for ints over the safe
-  JavaScript limit in `BitArray` segments with a unit option.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where the compiler would incorrectly warn for ints over the
-  safe JavaScript limit in `BitArray` byte segments that aren't ints.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a confusing error message when writing a constant bit array with a size
-  that is not a literal number.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a confusing error message when writing bit arrays with an invalid unit.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a confusing error message when writing a constant bit array with an
-  invalid segment.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a confusing error message when writing `@external` or `@deprecated`
-  annotations with arguments that are not string.
-  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
-
-- Fixed a bug where enabling `javascript.typescript_declarations` or
-  `javascript.source_maps` wouldn't generate their additional files unless the
-  build directory was manually deleted. The compiler now automatically rebuilds
-  the project when this configuration changes.
-  ([daniellionel01](https://github.com/daniellionel01))
-
-- Fixed a bug where using the `bytes` and `unit` options together on a bit array
-  segment could generate incorrect code on the JavaScript target.
-  ([Surya Rose](https://github.com/GearsDatapacks))
-
-- Fixed a bug where the JavaScript code generator could produce duplicate `let`
-  declarations for internal variables after a `case` expression whose subject
-  directly matches branch when existing variables with same exist in outer
-  scope.
+- Fixed a bug where the language server "Generate variant" code action would
+  duplicate module name when triggered on qualified values.
   ([Andrey Kozhev](https://github.com/ankddev))
 
-- Fixed a bug where `gleam publish` wrote the wrong application name into the
-  published package metadata for dependencies whose Hex package name differs
-  from their internal OTP application name. This caused Mix-based projects to
-  fail to build when they depended on Gleam packages with transitive
-  dependencies.
-  ([Logan Bresnahan](https://github.com/LoganBresnahan))
+- Fixed a bug where bad error message would be shown when trying to publish
+  package with no README on Windows.
+  ([Andrey Kozhev](https://github.com/ankddev))
 
-- Fixed a bug where cli would fail to complete https connections from behind a
-  proxy with self-signed certificates. The cli now defaults to using system
-  trust stores for trusted CAs, allowing use in proxied network environments.
-  ([apsoras][https://github.com/apsoras])
+- Fixed a bug where the build tool would not reject invalid application names
+  if one is returned by the Hex API.
+  ([Louis Pilfold](https://github.com/lpil))
 
-- Fixed a bug where the language server's "add missing patterns" code action
-  would not be offered when the cursor was on an inexhaustive `case` expression
-  if another inexhaustive `case` appeared earlier in the same module.
-  ([John Downey](https://github.com/jtdowney))
+- Fixed a bug where a type error caused by a constant used in a clause guard
+  would point to the definition of the constant instead of the guard.
+  ([DualFroz](https://github.com/dualfroz))
+
+- The language server will now remove imports of prelude items when renaming
+  them to their original name.
+  ([Andrey Kozhev](https://github.com/ankddev))
+
+- Fixed an outdated link to the "gleam.toml" reference in newly generated
+  projects.
+  ([Leonuraht](https://github.com/Leonuraht))
+
+- Fixed a bug where the compiler would generate invalid code for integer bit
+  array segments with a zero size.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
+- Fixed a bug where `!=` would work differently on `Float`s in expression and in
+  guards.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
+- Fixed a bug where the "Generate type" code action would put the generated type
+  in between a function and its documentation.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
+- Fixed a bug where the compiler would show a warning when pattern matching on
+  the literal value `Nil` in a case expression with guards.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
+- Fixed a bug where the compiler would generate invalid code for bit array
+  segments with a negative size on the JavaScript target.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
+- Fixed a bug where the compiler would not error when using a constructor from
+  an opaque type in a constant defined in a different module.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
+- Fixed a bug where the language server would generate invalid code when
+  applying the "convert to pipe" code action to a record field access, a tuple
+  access, or to a side of a binary operator.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
+- Fixed a typo in a compiler error message for missing type arguments.
+  ([Tomas Vemola](https://github.com/vemolista))
+
+- Fixed a bug where the description field in `.app` files was not escaped and
+  so could produce invalid configuration.
+  ([Louis Pilfold](https://github.com/lpil))
+
+- Fixed a bug where calling a value that is not a function with a labelled
+  argument would produce a noisy error about the label, in addition to the
+  type error.
+  ([Landon Boles](https://github.com/TheLDB))
+
+- Fixed a bug where the language server "Extract function" code action would
+  extract a whole pipeline step when only one of its arguments was selected.
+  ([Michał Fox](https://github.com/dualfroz))
+
+- Fixed a bug where the compiler would silently ignore the `@deprecated` and
+  `@internal` attributes when they were used on an import, instead of emitting
+  an error.
+  ([Manas Ganesh Dasari](https://github.com/ManasDasri))
+
+## v1.19.2 - 2026-10-12
+
+### Bug fixes
+
+- Fixed a bug where the compiler would generate invalid Erlang code for user
+  defined types, causing external tools like Dyalizer to crash.
+  ([Giacomo Cavalieri](https://github.com/giacomocavalieri))
+
+- Fixed a bug where the build tool would not reject invalid application names
+  if one is returned by the Hex API.
+  ([Louis Pilfold](https://github.com/lpil))
+
+## v1.19.1 - 2026-10-07
+
+### Bug fixes
+
+- Fixed a bug where the `export javascript-prelude` and
+  `export typescript-prelude` commands would not run.
+  ([Louis Pilfold](https://github.com/lpil))
+
+- Fixed a bug where function captures on a function call, field access, or
+  tuple index would lazily evaluate the target expression instead of eagerly
+  evaluating it.
+  ([Tomonari Muranaka](https://github.com/Tom-game-project))

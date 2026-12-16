@@ -1,0 +1,19 @@
+---
+source: language-server/src/tests/action.rs
+expression: "import option.{type Option, Some}\n\npub fn go() -> Option(Int) {\n  Some(1)\n}"
+---
+----- BEFORE ACTION
+import option.{type Option, Some}
+                            ↑    
+
+pub fn go() -> Option(Int) {
+  Some(1)
+}
+
+
+----- AFTER ACTION
+import option.{type Option, }
+
+pub fn go() -> Option(Int) {
+  option.Some(1)
+}

@@ -1,4 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2020 The Gleam contributors
+
 use pubgrub::Range;
+use vec1::{Vec1, vec1};
 
 use crate::{
     analyse::TargetSupport,
@@ -19,7 +23,7 @@ pub struct EnvironmentArguments<'a> {
     pub gleam_version: Option<Range<Version>>,
     pub current_module: EcoString,
     pub target: Target,
-    pub importable_modules: &'a im::HashMap<EcoString, ModuleInterface>,
+    pub importable_modules: &'a imbl::HashMap<EcoString, ModuleInterface>,
     pub target_support: TargetSupport,
     pub current_origin: Origin,
     pub dev_dependencies: &'a HashSet<EcoString>,
@@ -29,6 +33,18 @@ impl<'a> EnvironmentArguments<'a> {
     pub fn build(self) -> Environment<'a> {
         Environment::new(self)
     }
+}
+
+#[derive(Debug, Copy, Clone)]
+pub struct UnqualifiedImport {
+    /// The location of the import. For example:
+    /// ```gleam
+    /// import gleam/result.{type Result as MyResult}
+    /// //                   ^^^^^^^^^^^^^^^^^^^^^^^
+    /// ```
+    pub location: SrcSpan,
+    /// Whether the unqualified import has been aliased.
+    pub has_alias: bool,
 }
 
 #[derive(Debug)]
@@ -44,22 +60,23 @@ pub struct Environment<'a> {
     pub target: Target,
     pub ids: UniqueIdGenerator,
     previous_id: u64,
-    /// Names of types or values that have been imported an unqualified fashion
-    /// from other modules. Used to prevent multiple imports using the same name.
-    pub unqualified_imported_names: HashMap<EcoString, SrcSpan>,
-    pub unqualified_imported_types: HashMap<EcoString, SrcSpan>,
-    pub importable_modules: &'a im::HashMap<EcoString, ModuleInterface>,
+    /// Names of types or values that have been imported in unqualified fashion
+    /// from other modules. Used to prevent multiple imports using the same
+    /// name and to check if an item has an import alias.
+    pub unqualified_imported_names: HashMap<EcoString, UnqualifiedImport>,
+    pub unqualified_imported_types: HashMap<EcoString, UnqualifiedImport>,
+    pub importable_modules: &'a imbl::HashMap<EcoString, ModuleInterface>,
 
     /// Modules that have been imported by the current module, along with the
     /// location of the import statement where they were imported.
     pub imported_modules: HashMap<EcoString, (SrcSpan, &'a ModuleInterface)>,
 
     /// Values defined in the current function (or the prelude)
-    pub scope: im::HashMap<EcoString, ValueConstructor>,
+    pub scope: imbl::HashMap<EcoString, ValueConstructor>,
 
     // The names of all the ignored variables and arguments in scope:
     // `let _var = 10` `pub fn main(_var) { todo }`.
-    pub discarded_names: im::HashMap<EcoString, SrcSpan>,
+    pub discarded_names: imbl::HashMap<EcoString, Vec1<SrcSpan>>,
 
     /// Types defined in the current module (or the prelude)
     pub module_types: HashMap<EcoString, TypeConstructor>,
@@ -93,9 +110,6 @@ pub struct Environment<'a> {
     /// IDs and register the original names for them.
     pub deferred_type_variable_aliases: Vec<(u64, Arc<Type>)>,
 
-    /// Wether we ran into an `echo` or not while analysing the current module.
-    pub echo_found: bool,
-
     pub references: ReferenceTracker,
 
     pub dev_dependencies: &'a HashSet<EcoString>,
@@ -105,6 +119,14 @@ pub struct Environment<'a> {
 pub struct VariableUsage {
     origin: VariableOrigin,
     location: SrcSpan,
+    /// Alternative patterns where this variables is defined, along with its
+    /// origin:
+    ///
+    /// ```gleam
+    /// [x] | [0, x] | [0, 1, x]
+    /// //        ^           ^
+    /// ```
+    alternatives: Vec<(VariableOrigin, SrcSpan)>,
     usages: usize,
     recursive_usages: usize,
 }
@@ -144,7 +166,7 @@ impl<'a> Environment<'a> {
             unqualified_imported_types: HashMap::new(),
             accessors: prelude.accessors.clone(),
             scope: prelude.values.clone().into(),
-            discarded_names: im::HashMap::new(),
+            discarded_names: imbl::HashMap::new(),
             importable_modules,
             current_module,
             local_variable_usages: vec![HashMap::new()],
@@ -152,7 +174,6 @@ impl<'a> Environment<'a> {
             names,
             deferred_type_variable_aliases: Vec::new(),
             module_type_aliases: HashMap::new(),
-            echo_found: false,
             references: ReferenceTracker::new(),
             dev_dependencies,
         }
@@ -160,7 +181,7 @@ impl<'a> Environment<'a> {
 
     fn build_names(
         prelude: &ModuleInterface,
-        importable_modules: &im::HashMap<EcoString, ModuleInterface>,
+        importable_modules: &imbl::HashMap<EcoString, ModuleInterface>,
     ) -> Names {
         let mut names = Names::new();
 
@@ -193,12 +214,41 @@ impl<'a> Environment<'a> {
 
         names
     }
+
+    /// Keep track of a new discarded name, shadowing existing discarded names
+    /// with the same name.
+    pub fn new_discarded_name(&mut self, name: EcoString, location: SrcSpan) {
+        let _ = self.discarded_names.insert(name, vec1![location]);
+    }
+
+    /// This adds an alternative discarded name to the existing ones, without
+    /// shadowing them. This is meant to be used with alternative patterns where
+    /// each new discarded pattern is not a new name shadowing the previous one:
+    ///
+    /// ```gleam
+    ///    [_x] | [_x, ..] | _x -> x
+    /// // ^^     ^^        ^^ We want to deal with all of these, not just the
+    /// //                     last one
+    /// ```
+    ///
+    pub fn new_alternative_discarded_name(&mut self, name: EcoString, location: SrcSpan) {
+        self.discarded_names = self.discarded_names.alter(
+            |locations| match locations {
+                None => Some(vec1![location]),
+                Some(mut locations) => {
+                    locations.push(location);
+                    Some(locations)
+                }
+            },
+            name,
+        );
+    }
 }
 
 #[derive(Debug)]
 pub struct ScopeResetData {
-    local_values: im::HashMap<EcoString, ValueConstructor>,
-    discarded_names: im::HashMap<EcoString, SrcSpan>,
+    local_values: imbl::HashMap<EcoString, ValueConstructor>,
+    discarded_names: imbl::HashMap<EcoString, Vec1<SrcSpan>>,
 }
 
 impl Environment<'_> {
@@ -467,15 +517,28 @@ impl Environment<'_> {
                     }
                 })?;
                 self.references
-                    .register_module_reference(module_name.clone());
-                module.get_importable_type(name).ok_or_else(|| {
-                    UnknownTypeConstructorError::ModuleType {
+                    .register_module_reference_by_alias(module_name.clone());
+
+                match module.types.get(name) {
+                    Some(type_info) if type_info.publicity.is_importable() => Ok(type_info),
+                    // If the type belongs to current package, but isn't importable,
+                    // then we produce error message about usage of private type.
+                    Some(_) if self.current_package == module.package => {
+                        Err(UnknownTypeConstructorError::PrivateModuleType {
+                            name: name.clone(),
+                            module_name: module.name.clone(),
+                        })
+                    }
+                    // Otherwise, the type either doesn't exist or is from another
+                    // module, where we do not want to expose information, we produce
+                    // error message about usage of unknown type.
+                    Some(_) | None => Err(UnknownTypeConstructorError::ModuleType {
                         name: name.clone(),
                         module_name: module.name.clone(),
                         type_constructors: module.public_type_names(),
                         imported_type_as_value: false,
-                    }
-                })
+                    }),
+                }
             }
         }
     }
@@ -553,7 +616,7 @@ impl Environment<'_> {
                     }
                 })?;
                 self.references
-                    .register_module_reference(module_name.clone());
+                    .register_module_reference_by_alias(module_name.clone());
                 module.get_importable_value(name).ok_or_else(|| {
                     UnknownValueConstructorError::ModuleValue {
                         name: name.clone(),
@@ -580,6 +643,7 @@ impl Environment<'_> {
                 }
             })
             .cloned()
+            .sorted()
             .collect_vec()
     }
 
@@ -603,6 +667,7 @@ impl Environment<'_> {
                 }
             })
             .cloned()
+            .sorted()
             .collect_vec()
     }
 
@@ -645,7 +710,7 @@ impl Environment<'_> {
     pub fn instantiate(
         &mut self,
         t: Arc<Type>,
-        ids: &mut im::HashMap<u64, Arc<Type>>,
+        ids: &mut imbl::HashMap<u64, Arc<Type>>,
         hydrator: &Hydrator,
     ) -> Arc<Type> {
         match t.deref() {
@@ -738,6 +803,7 @@ impl Environment<'_> {
             location,
             usages: 0,
             recursive_usages,
+            alternatives,
         }) = self
             .local_variable_usages
             .last_mut()
@@ -747,6 +813,7 @@ impl Environment<'_> {
                 VariableUsage {
                     origin,
                     location,
+                    alternatives: vec![],
                     usages: 0,
                     recursive_usages: 0,
                 },
@@ -759,11 +826,35 @@ impl Environment<'_> {
                 VariableUsage {
                     origin,
                     location,
+                    alternatives,
                     usages: 0,
                     recursive_usages,
                 },
             );
             self.handle_unused_variables(unused, problems);
+        }
+    }
+
+    /// Push new alternative pattern to variable usage, so that we can mark all
+    /// alternatives as unused. For example,
+    ///
+    /// ```gleam
+    /// [x] | [0, x] | [0, 1, x]
+    /// //        ^           ^ These can be pushed with this method
+    /// ```
+    pub fn push_alternative(
+        &mut self,
+        name: &EcoString,
+        alternative_origin: VariableOrigin,
+        alternative_location: SrcSpan,
+    ) {
+        if let Some(VariableUsage { alternatives, .. }) = self
+            .local_variable_usages
+            .iter_mut()
+            .rev()
+            .find_map(|scope| scope.get_mut(name))
+        {
+            alternatives.push((alternative_origin, alternative_location));
         }
     }
 
@@ -848,7 +939,7 @@ impl Environment<'_> {
                     }
                 }
                 EntityKind::ImportedModule { module_name } => {
-                    let _ = unused_modules.insert(module_name.clone());
+                    let _ = unused_modules.insert(module_name);
                     Warning::UnusedImportedModule { name, location }
                 }
                 EntityKind::ImportedType { module } => {
@@ -882,7 +973,7 @@ impl Environment<'_> {
                     unused_imported_items.push((
                         module.clone(),
                         Warning::UnusedImportedModuleAlias {
-                            module_name: module.clone(),
+                            module_name: module,
                             alias: name,
                             location,
                         },
@@ -909,12 +1000,18 @@ impl Environment<'_> {
         for VariableUsage {
             origin,
             location,
+            alternatives,
             usages,
             recursive_usages,
         } in unused.into_values()
         {
             if usages == 0 {
                 problems.warning(Warning::UnusedVariable { location, origin });
+
+                // Produce warning for declarations in each alternative pattern
+                for (origin, location) in alternatives {
+                    problems.warning(Warning::UnusedVariable { location, origin });
+                }
             }
             // If the function parameter is actually used somewhere, but all the
             // usages are just passing it along in a recursive call, then it
@@ -1081,7 +1178,7 @@ pub fn unify(t1: Arc<Type>, t2: Arc<Type>) -> Result<(), UnifyError> {
                 // of the function, in which case accept the extra link.
                 if let Ok(mut type_) = type_.try_borrow_mut() {
                     *type_ = TypeVar::Link {
-                        type_: collapse_links(t.clone()),
+                        type_: collapse_links(t),
                     }
                 }
                 Ok(())
@@ -1154,7 +1251,7 @@ pub fn unify(t1: Arc<Type>, t2: Arc<Type>) -> Result<(), UnifyError> {
                     arguments1.len(),
                     &t2,
                     arguments2.len(),
-                ))?
+                ))?;
             }
 
             for (i, (a, b)) in arguments1.iter().zip(arguments2).enumerate() {

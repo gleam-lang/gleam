@@ -1,0 +1,15 @@
+---
+source: compiler-cli/src/dependencies/tests.rs
+expression: result.unwrap_err().pretty_string()
+---
+error: Dependency cycle
+
+The dependencies for these packages form a cycle:
+
+    ┌─────┐
+    │     subpackage
+    │     ↓
+    │     hello_world
+    └─────┘
+Gleam doesn't support dependency cycles like these, please break the cycle
+to continue.

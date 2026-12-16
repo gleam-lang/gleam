@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2020 The Gleam contributors
+
 use super::*;
 use crate::analyse::Inferred;
 use crate::type_::{FieldMap, HasType};
@@ -39,6 +42,7 @@ pub enum Constant<T> {
 
     Record {
         location: SrcSpan,
+        arguments_start_position: u32,
         module: Option<(EcoString, SrcSpan)>,
         name: EcoString,
         /// These are the arguments used when calling the record.
@@ -84,10 +88,17 @@ pub enum Constant<T> {
         type_: T,
     },
 
-    StringConcatenation {
+    /// A constant binary operation.
+    /// Most binops are not supported in constants yet, however we parse them
+    /// and produce an error during type analysis rather than during parsing so
+    /// we can get better error messages and language server code actions.
+    BinaryOperator {
         location: SrcSpan,
+        operator_start: u32,
+        operator: BinOp,
         left: Box<Self>,
         right: Box<Self>,
+        type_: T,
     },
 
     /// A placeholder constant used to allow module analysis to continue
@@ -108,15 +119,79 @@ pub enum Constant<T> {
     },
 }
 
+impl<T> Constant<T> {
+    pub fn bin_op_precedence(&self) -> u8 {
+        match self {
+            Self::BinaryOperator { operator, .. } => operator.precedence(),
+            Self::Int { .. }
+            | Self::Float { .. }
+            | Self::String { .. }
+            | Self::Var { .. }
+            | Self::List { .. }
+            | Self::Tuple { .. }
+            | Self::Todo { .. }
+            | Self::BitArray { .. }
+            | Self::Invalid { .. }
+            | Self::Record { .. }
+            | Self::RecordUpdate { .. } => u8::MAX,
+        }
+    }
+
+    pub fn bin_op_name(&self) -> Option<BinOp> {
+        if let Self::BinaryOperator { operator, .. } = self {
+            Some(*operator)
+        } else {
+            None
+        }
+    }
+
+    pub fn is_tuple(&self) -> bool {
+        match self {
+            Constant::Tuple { .. } => true,
+
+            Constant::Int { .. }
+            | Constant::Float { .. }
+            | Constant::String { .. }
+            | Constant::List { .. }
+            | Constant::Record { .. }
+            | Constant::RecordUpdate { .. }
+            | Constant::BitArray { .. }
+            | Constant::Var { .. }
+            | Constant::BinaryOperator { .. }
+            | Constant::Invalid { .. }
+            | Constant::Todo { .. } => false,
+        }
+    }
+
+    pub fn is_binop(&self) -> bool {
+        match self {
+            Constant::BinaryOperator { .. } => true,
+
+            Constant::Tuple { .. }
+            | Constant::Int { .. }
+            | Constant::Float { .. }
+            | Constant::String { .. }
+            | Constant::List { .. }
+            | Constant::Record { .. }
+            | Constant::RecordUpdate { .. }
+            | Constant::BitArray { .. }
+            | Constant::Var { .. }
+            | Constant::Invalid { .. }
+            | Constant::Todo { .. } => false,
+        }
+    }
+}
+
 impl TypedConstant {
     pub fn type_(&self) -> Arc<Type> {
         match self {
             Constant::Int { .. } => type_::int(),
             Constant::Float { .. } => type_::float(),
-            Constant::String { .. } | Constant::StringConcatenation { .. } => type_::string(),
+            Constant::String { .. } => type_::string(),
             Constant::BitArray { .. } => type_::bit_array(),
 
             Constant::List { type_, .. }
+            | Constant::BinaryOperator { type_, .. }
             | Constant::Tuple { type_, .. }
             | Constant::Record { type_, .. }
             | Constant::RecordUpdate { type_, .. }
@@ -171,10 +246,15 @@ impl TypedConstant {
                 .find_map(|element| element.find_node(byte_index))
                 .or_else(|| tail.as_deref().and_then(|tail| tail.find_node(byte_index)))
                 .unwrap_or(Located::Constant(self)),
-            Constant::Record { arguments, .. } => arguments
+            Constant::Record {
+                arguments,
+                type_,
+                name,
+                ..
+            } => arguments
                 .iter()
                 .flatten()
-                .find_map(|argument| argument.find_node(byte_index))
+                .find_map(|argument| argument.find_node(byte_index, type_, name))
                 .unwrap_or(Located::Constant(self)),
             Constant::RecordUpdate {
                 record, arguments, ..
@@ -191,7 +271,7 @@ impl TypedConstant {
                 .iter()
                 .find_map(|segment| segment.find_node(byte_index))
                 .unwrap_or(Located::Constant(self)),
-            Constant::StringConcatenation { left, right, .. } => left
+            Constant::BinaryOperator { left, right, .. } => left
                 .find_node(byte_index)
                 .or_else(|| right.find_node(byte_index))
                 .unwrap_or(Located::Constant(self)),
@@ -207,7 +287,7 @@ impl TypedConstant {
             | Constant::List { .. }
             | Constant::BitArray { .. }
             | Constant::Todo { .. }
-            | Constant::StringConcatenation { .. }
+            | Constant::BinaryOperator { .. }
             | Constant::Invalid { .. } => None,
             Constant::Record {
                 record_constructor: value_constructor,
@@ -223,36 +303,36 @@ impl TypedConstant {
         }
     }
 
-    pub(crate) fn referenced_variables(&self) -> im::HashSet<&EcoString> {
+    pub(crate) fn referenced_variables(&self) -> imbl::HashSet<&EcoString> {
         match self {
-            Constant::Var { name, .. } => im::hashset![name],
+            Constant::Var { name, .. } => imbl::hashset![name],
 
             Constant::Invalid { .. }
             | Constant::Int { .. }
             | Constant::Float { .. }
-            | Constant::String { .. } => im::hashset![],
+            | Constant::String { .. } => imbl::hashset![],
 
             Constant::Todo { message, .. } => message
                 .as_ref()
                 .map(|message| message.referenced_variables())
-                .unwrap_or(im::hashset![]),
+                .unwrap_or(imbl::hashset![]),
 
             Constant::Tuple { elements, .. } => elements
                 .iter()
                 .map(|element| element.referenced_variables())
-                .fold(im::hashset![], im::HashSet::union),
+                .fold(imbl::hashset![], imbl::HashSet::union),
 
             Constant::List { elements, tail, .. } => elements
                 .iter()
                 .map(|element| element.referenced_variables())
                 .chain(tail.iter().map(|tail| tail.referenced_variables()))
-                .fold(im::hashset![], im::HashSet::union),
+                .fold(imbl::hashset![], imbl::HashSet::union),
 
             Constant::Record { arguments, .. } => arguments
                 .iter()
                 .flatten()
                 .map(|argument| argument.value.referenced_variables())
-                .fold(im::hashset![], im::HashSet::union),
+                .fold(imbl::hashset![], imbl::HashSet::union),
 
             Constant::RecordUpdate {
                 record, arguments, ..
@@ -260,7 +340,7 @@ impl TypedConstant {
                 arguments
                     .iter()
                     .map(|arg| arg.value.referenced_variables())
-                    .fold(im::hashset![], im::HashSet::union),
+                    .fold(imbl::hashset![], imbl::HashSet::union),
             ),
 
             Constant::BitArray { segments, .. } => segments
@@ -270,11 +350,11 @@ impl TypedConstant {
                         .options
                         .iter()
                         .map(|option| option.referenced_variables())
-                        .fold(segment.value.referenced_variables(), im::HashSet::union)
+                        .fold(segment.value.referenced_variables(), imbl::HashSet::union)
                 })
-                .fold(im::hashset![], im::HashSet::union),
+                .fold(imbl::hashset![], imbl::HashSet::union),
 
-            Constant::StringConcatenation { left, right, .. } => left
+            Constant::BinaryOperator { left, right, .. } => left
                 .referenced_variables()
                 .union(right.referenced_variables()),
         }
@@ -439,14 +519,24 @@ impl TypedConstant {
             (Constant::Var { .. }, _) => false,
 
             (
-                Constant::StringConcatenation { left, right, .. },
-                Constant::StringConcatenation {
-                    left: other_left,
-                    right: other_right,
+                Constant::BinaryOperator {
+                    left,
+                    right,
+                    operator,
                     ..
                 },
-            ) => left.syntactically_eq(other_left) && right.syntactically_eq(other_right),
-            (Constant::StringConcatenation { .. }, _) => false,
+                Constant::BinaryOperator {
+                    left: other_left,
+                    right: other_right,
+                    operator: other_operator,
+                    ..
+                },
+            ) => {
+                operator == other_operator
+                    && left.syntactically_eq(other_left)
+                    && right.syntactically_eq(other_right)
+            }
+            (Constant::BinaryOperator { .. }, _) => false,
 
             (Constant::Invalid { .. }, _) => false,
         }
@@ -490,7 +580,7 @@ impl TypedConstant {
             | Constant::Record { .. }
             | Constant::RecordUpdate { .. }
             | Constant::BitArray { .. }
-            | Constant::StringConcatenation { .. }
+            | Constant::BinaryOperator { .. }
             | Constant::Var { .. }
             | Constant::Todo { .. }
             | Constant::Invalid { .. } => None,
@@ -544,8 +634,27 @@ impl<A> Constant<A> {
             | Constant::Var { location, .. }
             | Constant::Invalid { location, .. }
             | Constant::Todo { location, .. }
-            | Constant::StringConcatenation { location, .. } => *location,
+            | Constant::BinaryOperator { location, .. } => *location,
         }
+    }
+
+    #[must_use]
+    pub fn with_location(mut self, new_location: SrcSpan) -> Self {
+        match &mut self {
+            Constant::Int { location, .. }
+            | Constant::List { location, .. }
+            | Constant::Float { location, .. }
+            | Constant::Tuple { location, .. }
+            | Constant::String { location, .. }
+            | Constant::Record { location, .. }
+            | Constant::RecordUpdate { location, .. }
+            | Constant::BitArray { location, .. }
+            | Constant::Var { location, .. }
+            | Constant::Invalid { location, .. }
+            | Constant::Todo { location, .. }
+            | Constant::BinaryOperator { location, .. } => *location = new_location,
+        }
+        self
     }
 
     #[must_use]
@@ -562,7 +671,7 @@ impl<A> Constant<A> {
             | Constant::Record { .. }
             | Constant::RecordUpdate { .. }
             | Constant::BitArray { .. }
-            | Constant::StringConcatenation { .. }
+            | Constant::BinaryOperator { .. }
             | Constant::Invalid { .. } => false,
         }
     }

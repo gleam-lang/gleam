@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Gleam contributors
+
 use crate::assert_erl;
 
 #[test]
@@ -561,6 +564,58 @@ pub fn go(data) {
 
 // https://github.com/gleam-lang/gleam/issues/5208
 #[test]
+fn unit_with_bits_option() {
+    assert_erl!(
+        "
+pub fn go(x) {
+  <<x:bits-size(8)-unit(8)>>
+}
+"
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5984
+#[test]
+fn unit_with_bits_option_constant() {
+    assert_erl!(
+        "
+pub const bits = <<1, 2, 3>>
+pub const more_bits = <<bits:bits-size(3)-unit(8)>>
+
+pub fn main() {
+  more_bits
+}
+"
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5984
+#[test]
+fn unit_with_bits_option_variable_size() {
+    assert_erl!(
+        "
+pub fn main(x, size) {
+  <<x:bits-size(size)-unit(8)>>
+}
+"
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5984
+#[test]
+fn unit_with_bits_option_variable_size_pattern() {
+    assert_erl!(
+        "
+pub fn main(x, size) {
+  let assert <<a:size(size)-unit(8)-bits, _:bits>> = x
+  a
+}
+"
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5984
+#[test]
 fn unit_option_ignores_bytes() {
     assert_erl!(
         "
@@ -582,4 +637,18 @@ pub fn main() {
 }
 "
     );
+}
+
+#[test]
+// https://github.com/gleam-lang/gleam/issues/6020
+fn bit_array_segment_inside_block_with_size() {
+    assert_erl!(
+        "
+pub fn main() {
+  let a = 1
+  let b = 2
+  <<{ a + b }, { a + b }:size(16)>>
+}
+"
+    )
 }

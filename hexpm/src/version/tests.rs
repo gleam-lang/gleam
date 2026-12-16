@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 The Gleam contributors
+
+use std::assert_matches;
 use std::cmp::Ordering::{Equal, Greater, Less};
 use std::collections::HashMap;
 
@@ -129,7 +133,7 @@ version_parse_test!(
     Some("ignore".to_string())
 );
 
-version_parse_fail_test!(just_a_word, "foobar");
+version_parse_fail_test!(just_a_word, "wibble");
 
 version_parse_fail_test!(just_major, "2");
 
@@ -356,7 +360,7 @@ parse_range_fail_test!(range_just_major, "1");
 parse_range_fail_test!(range_just_major_minor, "1.1");
 parse_range_fail_test!(alpha_component, "1.1.a");
 
-parse_range_fail_test!(range_word, "foobar");
+parse_range_fail_test!(range_word, "wibble");
 parse_range_fail_test!(range_major_dot, "2.");
 parse_range_fail_test!(range_major_minor_dot, "2.3.");
 parse_range_fail_test!(range_triplet_dash, "2.3.0-");
@@ -394,8 +398,8 @@ macro_rules! assert_order {
     ($name:ident, $left:expr, $ord:expr, $right:expr) => {
         #[test]
         fn $name() {
-            let left = Version::parse($left);
-            let right = Version::parse($right);
+            let left = Version::parse($left).unwrap();
+            let right = Version::parse($right).unwrap();
             assert_eq!(left.cmp(&right), $ord)
         }
     };
@@ -462,10 +466,10 @@ thingy = "0.1.0"
 
 #[test]
 fn missing_minor_has_correct_error_type() {
-    assert_eq!(Version::parse("1"), Err(Error::MinorVersionMissing(1)))
+    assert_matches!(Version::parse("1"), Err(Error::MinorVersionMissing(1)))
 }
 
 #[test]
 fn missing_patch_has_correct_error_type() {
-    assert_eq!(Version::parse("1.2"), Err(Error::PatchVersionMissing(1, 2)))
+    assert_matches!(Version::parse("1.2"), Err(Error::PatchVersionMissing(1, 2)))
 }

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 The Gleam contributors
+
 mod proto;
 
 #[cfg(test)]
@@ -13,7 +16,7 @@ use flate2::read::GzDecoder;
 use http::{Method, StatusCode};
 use prost::Message;
 use regex::Regex;
-use ring::digest::{Context, SHA256};
+use ring::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::OnceLock;
@@ -21,10 +24,8 @@ use std::time::{Duration, Instant};
 use std::{
     collections::HashMap,
     convert::{TryFrom, TryInto},
-    fmt::Display,
-    io::{BufReader, Read},
+    io::Read,
 };
-use thiserror::Error;
 use version::{Range, Version};
 use x509_parser::prelude::FromDer;
 
@@ -34,6 +35,8 @@ pub struct Config {
     pub api_base: http::Uri,
     /// Defaults to https://repo.hex.pm/
     pub repository_base: http::Uri,
+    /// Defaults to `hexdocs.pm`
+    pub documentation_url: String,
 }
 
 impl Config {
@@ -41,6 +44,7 @@ impl Config {
         Self {
             api_base: http::Uri::from_static("https://hex.pm/api/"),
             repository_base: http::Uri::from_static("https://repo.hex.pm/"),
+            documentation_url: "hexdocs.pm".into(),
         }
     }
 
@@ -60,6 +64,28 @@ impl Config {
     ) -> http::request::Builder {
         RequestBuilder {
             builder: make_request(self.repository_base.clone(), method, path_suffix),
+        }
+        .read_credentials(credentials)
+    }
+
+    fn hexdocs_request(
+        &self,
+        method: http::Method,
+        package: &str,
+        path_suffix: &str,
+        credentials: Option<&Credentials>,
+    ) -> http::request::Builder {
+        RequestBuilder {
+            builder: make_request(
+                http::Uri::try_from(format!(
+                    "https://{}.{}",
+                    package.replace("_", "-"),
+                    self.documentation_url
+                ))
+                .expect("Url is valid"),
+                method,
+                path_suffix,
+            ),
         }
         .read_credentials(credentials)
     }
@@ -108,7 +134,7 @@ impl RequestBuilder {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Credentials {
     // Short lived credential from OAuth
     OAuthAccessToken(EcoString),
@@ -279,8 +305,6 @@ pub fn api_unretire_release_response(response: http::Response<Vec<u8>>) -> Resul
 /// the package registry.
 ///
 /// https://github.com/hexpm/specifications/blob/main/registry-v2.md
-///
-/// TODO: Where are the API docs for this?
 pub fn repository_v2_get_versions_request(
     credentials: Option<&Credentials>,
     config: &Config,
@@ -307,7 +331,7 @@ pub fn repository_v2_get_versions_response(
 
     let mut decoder = GzDecoder::new(body.reader());
     let mut body = Vec::new();
-    decoder.read_to_end(&mut body)?;
+    decoder.read_to_end(&mut body).map_err(ApiError::Io)?;
 
     repository_v2_get_versions_body(&body, public_key)
 }
@@ -317,25 +341,26 @@ pub fn repository_v2_get_versions_body(
     protobuf_bytes: &Vec<u8>,
     public_key: &[u8],
 ) -> Result<HashMap<String, Vec<Version>>, ApiError> {
-    let signed = Signed::decode(protobuf_bytes.as_slice())?;
+    let signed = Signed::decode(protobuf_bytes.as_slice()).map_err(ApiError::InvalidProtobuf)?;
 
     let payload =
         verify_payload(signed, public_key).map_err(|_| ApiError::IncorrectPayloadSignature)?;
 
-    let versions = Versions::decode(payload.as_slice())?
+    let versions = Versions::decode(payload.as_slice())
+        .map_err(ApiError::InvalidProtobuf)?
         .packages
         .into_iter()
-        .map(|n| {
-            let parse_version = |v: &str| {
-                let err = |_| ApiError::InvalidVersionFormat(v.to_string());
-                Version::parse(v).map_err(err)
+        .map(|package| {
+            let parse_version = |version: &str| {
+                let error = |_| ApiError::InvalidVersionFormat(version.to_string());
+                Version::parse(version).map_err(error)
             };
-            let versions = n
+            let versions = package
                 .versions
                 .iter()
-                .map(|v| parse_version(v.as_str()))
+                .map(|version| parse_version(version.as_str()))
                 .collect::<Result<Vec<Version>, ApiError>>()?;
-            Ok((n.name, versions))
+            Ok((package.name, versions))
         })
         .collect::<Result<HashMap<_, _>, ApiError>>()?;
 
@@ -368,6 +393,8 @@ pub fn repository_v2_get_package_response(
 
     match parts.status {
         StatusCode::OK => (),
+        StatusCode::TOO_MANY_REQUESTS => return Err(ApiError::RateLimited),
+        StatusCode::UNAUTHORIZED => return Err(unauthorised_response(&parts.headers)),
         StatusCode::FORBIDDEN => return Err(ApiError::NotFound),
         StatusCode::NOT_FOUND => return Err(ApiError::NotFound),
         status => {
@@ -377,7 +404,7 @@ pub fn repository_v2_get_package_response(
 
     let mut decoder = GzDecoder::new(body.reader());
     let mut body = Vec::new();
-    decoder.read_to_end(&mut body)?;
+    decoder.read_to_end(&mut body).map_err(ApiError::Io)?;
 
     repository_v2_package_parse_body(&body, public_key)
 }
@@ -387,21 +414,32 @@ pub fn repository_v2_package_parse_body(
     protobuf_bytes: &Vec<u8>,
     public_key: &[u8],
 ) -> Result<Package, ApiError> {
-    let signed = Signed::decode(protobuf_bytes.as_slice())?;
+    let signed = Signed::decode(protobuf_bytes.as_slice()).map_err(ApiError::InvalidProtobuf)?;
 
     let payload =
         verify_payload(signed, public_key).map_err(|_| ApiError::IncorrectPayloadSignature)?;
 
-    let package = proto::package::Package::decode(payload.as_slice())?;
-    let releases = package
-        .releases
-        .clone()
+    let package =
+        proto::package::Package::decode(payload.as_slice()).map_err(ApiError::InvalidProtobuf)?;
+    let proto::package::Package {
+        name,
+        repository,
+        advisories: proto_advisories,
+        releases: proto_releases,
+    } = package;
+
+    let advisories = proto_advisories
         .into_iter()
-        .map(proto_to_release)
+        .map(proto_to_security_advisory)
+        .collect::<Result<Vec<_>, _>>()?;
+    let releases = proto_releases
+        .into_iter()
+        .map(|release| proto_to_release(release, &advisories))
         .collect::<Result<Vec<_>, _>>()?;
     let package = Package {
-        name: package.name,
-        repository: package.repository,
+        name,
+        repository,
+        advisories,
         releases,
     };
 
@@ -409,7 +447,6 @@ pub fn repository_v2_package_parse_body(
 }
 
 /// Create a request to download a version of a package as a tarball
-/// TODO: Where are the API docs for this?
 pub fn repository_get_package_tarball_request(
     name: &str,
     version: &str,
@@ -436,14 +473,50 @@ pub fn repository_get_package_tarball_response(
     let (parts, body) = response.into_parts();
     match parts.status {
         StatusCode::OK => (),
+        StatusCode::TOO_MANY_REQUESTS => return Err(ApiError::RateLimited),
+        StatusCode::UNAUTHORIZED => return Err(unauthorised_response(&parts.headers)),
         StatusCode::FORBIDDEN => return Err(ApiError::NotFound),
         StatusCode::NOT_FOUND => return Err(ApiError::NotFound),
         status => {
             return Err(ApiError::unexpected_response(status, body));
         }
     };
-    let body = read_and_check_body(body.reader(), checksum)?;
+
+    verify_tarball_checksum(&body, checksum)?;
     Ok(body)
+}
+
+pub fn repository_get_package_interface_request(
+    name: &str,
+    version: &str,
+    credentials: Option<&Credentials>,
+    config: &Config,
+) -> http::Request<Vec<u8>> {
+    config
+        .hexdocs_request(
+            Method::GET,
+            name,
+            &format!("{version}/package-interface.json"),
+            credentials,
+        )
+        .header("accept", "application/json")
+        .body(vec![])
+        .expect("repository_get_package_interface_request request")
+}
+
+pub fn repository_get_package_interface_response(
+    response: http::Response<Vec<u8>>,
+) -> Result<String, ApiError> {
+    let (parts, body) = response.into_parts();
+    match parts.status {
+        StatusCode::OK => (),
+        StatusCode::FORBIDDEN => return Err(ApiError::NotFound),
+        StatusCode::NOT_FOUND => return Err(ApiError::NotFound),
+        status => {
+            return Err(ApiError::unexpected_response(status, body));
+        }
+    };
+    Ok(String::try_from(body).expect("valid UTF-8 from Hex"))
 }
 
 /// API Docs:
@@ -592,8 +665,14 @@ pub fn api_revert_release_response(response: http::Response<Vec<u8>>) -> Result<
         StatusCode::TOO_MANY_REQUESTS => Err(ApiError::RateLimited),
         StatusCode::UNAUTHORIZED => Err(unauthorised_response(&parts.headers)),
         StatusCode::FORBIDDEN => Err(ApiError::Forbidden),
+        StatusCode::UNPROCESSABLE_ENTITY if is_late_deletion(&body) => Err(ApiError::LateDeletion),
         status => Err(ApiError::unexpected_response(status, body)),
     }
+}
+
+fn is_late_deletion(body: &[u8]) -> bool {
+    String::from_utf8_lossy(body)
+        .contains("can only delete a release up to one hour after publication")
 }
 
 /// See: https://github.com/hexpm/hex/blob/main/lib/mix/tasks/hex.owner.ex#L47
@@ -603,15 +682,6 @@ pub enum OwnerLevel {
     Maintainer,
     /// Has every package permission including the ability to change who owns the package
     Full,
-}
-
-impl Display for OwnerLevel {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            OwnerLevel::Maintainer => write!(f, "maintainer"),
-            OwnerLevel::Full => write!(f, "full"),
-        }
-    }
 }
 
 /// API Docs:
@@ -627,7 +697,7 @@ pub fn api_add_owner_request(
     config: &Config,
 ) -> http::Request<Vec<u8>> {
     let body = json!({
-        "level": level.to_string(),
+        "level": owner_level_to_json_string(level),
         "transfer": false,
     });
     let path = format!("packages/{package_name}/owners/{owner}");
@@ -636,6 +706,15 @@ pub fn api_add_owner_request(
         .write_credentials(credentials)
         .body(body.to_string().into_bytes())
         .expect("add_owner_request request")
+}
+
+/// Turns an `OwnerLevel` into a string that can be used with the json payload
+/// of requests to the Hex API expecting an owner level.
+fn owner_level_to_json_string(level: OwnerLevel) -> &'static str {
+    match level {
+        OwnerLevel::Maintainer => "maintainer",
+        OwnerLevel::Full => "full",
+    }
 }
 
 pub fn api_add_owner_response(response: http::Response<Vec<u8>>) -> Result<(), ApiError> {
@@ -662,7 +741,7 @@ pub fn api_transfer_owner_request(
     config: &Config,
 ) -> http::Request<Vec<u8>> {
     let body = json!({
-        "level": OwnerLevel::Full.to_string(),
+        "level": owner_level_to_json_string(OwnerLevel::Full),
         "transfer": true,
     });
     let path = format!("packages/{package_name}/owners/{owner}");
@@ -716,66 +795,28 @@ pub fn api_remove_owner_response(response: http::Response<Vec<u8>>) -> Result<()
     }
 }
 
-#[derive(Error, Debug)]
+#[derive(Debug)]
 pub enum ApiError {
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
-
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-
-    #[error("The rate limit for the Hex API has been exceeded for this IP")]
+    Json(serde_json::Error),
+    Io(std::io::Error),
     RateLimited,
-
-    #[error("Invalid authentication credentials")]
     InvalidCredentials,
-
-    #[error("An unexpected response was sent by Hex: {0}: {1}")]
     UnexpectedResponse(StatusCode, String),
-
-    #[error("The given package name {0} is not valid")]
     InvalidPackageNameFormat(String),
-
-    #[error("The payload signature does not match the downloaded payload")]
     IncorrectPayloadSignature,
-
-    #[error(transparent)]
-    InvalidProtobuf(#[from] prost::DecodeError),
-
-    #[error("Unexpected version format {0}")]
+    InvalidProtobuf(prost::DecodeError),
     InvalidVersionFormat(String),
-
-    #[error("Resource was not found")]
     NotFound,
-
-    #[error("The version requirement format {0} is not valid")]
     InvalidVersionRequirementFormat(String),
-
-    #[error("The downloaded data did not have the expected checksum")]
     IncorrectChecksum,
-
-    #[error("This account is not authorized for this action")]
     Forbidden,
-
-    #[error("Must explicitly express your intention to replace the release")]
     NotReplacing,
-
-    #[error("Can only modify a release up to one hour after publication")]
     LateModification,
-
-    #[error("The oauth request wasn't approved in time")]
+    LateDeletion,
     OAuthTimeout,
-
-    #[error("The oauth request was rejected")]
     OAuthAccessDenied,
-
-    #[error("The oauth token expired before the request was approved")]
     ExpiredToken,
-
-    #[error("The oauth refresh token was expired, revoked, or already used")]
     OAuthRefreshTokenRejected,
-
-    #[error("The supplied one-time-password was not correct")]
     IncorrectOneTimePassword,
 }
 
@@ -794,29 +835,59 @@ impl ApiError {
     pub fn is_invalid_protobuf(&self) -> bool {
         matches!(self, Self::InvalidProtobuf(_))
     }
+
+    pub fn summarise(&self) -> String {
+        match self {
+            ApiError::Json(error) => error.to_string(),
+            ApiError::Io(error) => error.to_string(),
+            ApiError::RateLimited => "The rate limit for the Hex API has been exceeded".into(),
+            ApiError::InvalidCredentials => "Invalid authentication credentials".into(),
+            ApiError::UnexpectedResponse(status_code, message) => {
+                format!("An unexpected response was sent by Hex: {status_code}: {message}")
+            }
+            ApiError::InvalidPackageNameFormat(package) => {
+                format!("The given package name {package} is not valid")
+            }
+            ApiError::IncorrectPayloadSignature => {
+                "The payload signature does not match the downloaded payload".into()
+            }
+            ApiError::InvalidProtobuf(decode_error) => decode_error.to_string(),
+            ApiError::InvalidVersionFormat(error) => format!("Unexpected version format {error}"),
+            ApiError::NotFound => "Resource was not found".into(),
+            ApiError::InvalidVersionRequirementFormat(error) => {
+                format!("The version requirement format {error} is not valid")
+            }
+            ApiError::IncorrectChecksum => {
+                "The downloaded data did not have the expected checksum".into()
+            }
+            ApiError::Forbidden => "This account is not authorized for this action".into(),
+            ApiError::NotReplacing => {
+                "Must explicitly express your intention to replace the release".into()
+            }
+            ApiError::LateModification => {
+                "Can only modify a release up to one hour after publication".into()
+            }
+            ApiError::LateDeletion => {
+                "Can only delete a release up to one hour after publication".into()
+            }
+            ApiError::OAuthTimeout => "The oauth request wasn't approved in time".into(),
+            ApiError::OAuthAccessDenied => "The oauth request was rejected".into(),
+            ApiError::ExpiredToken => {
+                "The oauth token expired before the request was approved".into()
+            }
+            ApiError::OAuthRefreshTokenRejected => {
+                "The oauth refresh token was expired, revoked, or already used".into()
+            }
+            ApiError::IncorrectOneTimePassword => {
+                "The supplied one-time-password was not correct".into()
+            }
+        }
+    }
 }
 
-/// Read a body and ensure it has the given sha256 digest.
-fn read_and_check_body(reader: impl std::io::Read, checksum: &[u8]) -> Result<Vec<u8>, ApiError> {
-    use std::io::Read;
-    let mut reader = BufReader::new(reader);
-    let mut context = Context::new(&SHA256);
-    let mut buffer = [0; 1024];
-    let mut body = Vec::new();
-
-    loop {
-        let count = reader.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        let bytes = &buffer[..count];
-        context.update(bytes);
-        body.extend_from_slice(bytes);
-    }
-
-    let digest = context.finish();
-    if digest.as_ref() == checksum {
-        Ok(body)
+fn verify_tarball_checksum(tarball: &[u8], checksum: &[u8]) -> Result<(), ApiError> {
+    if digest(&SHA256, tarball).as_ref() == checksum {
+        Ok(())
     } else {
         Err(ApiError::IncorrectChecksum)
     }
@@ -842,49 +913,107 @@ fn proto_to_retirement_reason(reason: proto::package::RetirementReason) -> Retir
     }
 }
 
-fn proto_to_dep(dep: proto::package::Dependency) -> Result<(String, Dependency), ApiError> {
-    let app = dep.app;
-    let repository = dep.repository;
-    let requirement = Range::new(dep.requirement.clone())
-        .map_err(|_| ApiError::InvalidVersionFormat(dep.requirement))?;
+fn proto_to_dependency(
+    dependency: proto::package::Dependency,
+) -> Result<(String, Dependency), ApiError> {
+    let proto::package::Dependency {
+        app,
+        package,
+        requirement,
+        optional,
+        repository,
+    } = dependency;
+    let requirement =
+        Range::new(requirement.clone()).map_err(|_| ApiError::InvalidVersionFormat(requirement))?;
     Ok((
-        dep.package,
+        package,
         Dependency {
             requirement,
-            optional: dep.optional.is_some(),
+            optional: optional.is_some(),
             app,
             repository,
         },
     ))
 }
 
-fn proto_to_release(release: proto::package::Release) -> Result<Release<()>, ApiError> {
+fn proto_to_release(
+    release: proto::package::Release,
+    package_advisories: &[SecurityAdvisory],
+) -> Result<Release, ApiError> {
     let dependencies = release
         .dependencies
-        .clone()
         .into_iter()
-        .map(proto_to_dep)
+        .map(proto_to_dependency)
         .collect::<Result<HashMap<_, _>, _>>()?;
-    let version = Version::try_from(release.version.as_str())
-        .expect("Failed to parse version format from Hex");
+    let version =
+        Version::try_from(release.version.as_str()).expect("valid version format from Hex");
+    let security_advisories = release
+        .advisory_indexes
+        .iter()
+        .map(|index| package_advisories[*index as usize].clone())
+        .collect();
     Ok(Release {
         version,
         outer_checksum: release.outer_checksum.unwrap_or_default(),
         retirement_status: proto_to_retirement_status(release.retired),
         requirements: dependencies,
-        meta: (),
+        security_advisories,
     })
 }
 
-#[derive(Debug, PartialEq, Eq, Clone)]
-pub struct Package {
-    pub name: String,
-    pub repository: String,
-    pub releases: Vec<Release<()>>,
+fn proto_to_security_advisory(
+    advisory: proto::package::SecurityAdvisory,
+) -> Result<SecurityAdvisory, ApiError> {
+    let proto::package::SecurityAdvisory {
+        id,
+        summary,
+        aliases,
+        api_url,
+        cvss_score,
+        html_url,
+        severity,
+    } = advisory;
+    // We use this instead of just `SecurityAdvisory::severity()` to save `None`
+    // state, since otherwise it will be lost.
+    let cvss_rating = severity
+        .and_then(|severity| severity.try_into().ok())
+        .map(proto_to_advisory_severity);
+    Ok(SecurityAdvisory {
+        id,
+        summary,
+        html_url,
+        cvss_rating,
+        cvss_score,
+        api_url,
+        aliases,
+    })
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, serde::Deserialize)]
-pub struct Release<Meta> {
+fn proto_to_advisory_severity(severity: proto::package::AdvisorySeverity) -> AdvisorySeverity {
+    use proto::package::AdvisorySeverity::*;
+    match severity {
+        SeverityNone => AdvisorySeverity::None,
+        SeverityLow => AdvisorySeverity::Low,
+        SeverityMedium => AdvisorySeverity::Medium,
+        SeverityHigh => AdvisorySeverity::High,
+        SeverityCritical => AdvisorySeverity::Critical,
+    }
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct Package {
+    /// Name of package
+    pub name: String,
+    /// Name of repository
+    pub repository: String,
+    /// All releases of the package
+    pub releases: Vec<Release>,
+    /// All security advisories affecting any release of the package
+    pub advisories: Vec<SecurityAdvisory>,
+}
+
+#[derive(Debug, PartialEq, Clone)]
+pub struct Release {
     /// Release version
     pub version: Version,
     /// All dependencies of the release
@@ -894,62 +1023,35 @@ pub struct Release<Meta> {
     pub retirement_status: Option<RetirementStatus>,
     /// sha256 checksum of outer package tarball
     /// required when encoding but optional when decoding
-    #[serde(alias = "checksum", deserialize_with = "deserialize_checksum")]
     pub outer_checksum: Vec<u8>,
-    /// This is not present in all API endpoints so may be absent sometimes.
-    pub meta: Meta,
+    /// Security advisories affecting this release of the package
+    pub security_advisories: Vec<SecurityAdvisory>,
 }
 
-fn deserialize_checksum<'de, D>(deserializer: D) -> Result<Vec<u8>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let s: &str = serde::de::Deserialize::deserialize(deserializer)?;
-    base16::decode(s).map_err(serde::de::Error::custom)
-}
-
-impl<Meta> Release<Meta> {
+impl Release {
     pub fn is_retired(&self) -> bool {
         self.retirement_status.is_some()
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, serde::Deserialize)]
-pub struct ReleaseMeta {
-    pub app: String,
-    pub build_tools: Vec<String>,
-}
-
-#[derive(Debug, PartialEq, Eq, Clone, serde::Deserialize)]
+#[derive(Debug, PartialEq, Eq, Clone, serde::Deserialize, serde::Serialize)]
 pub struct RetirementStatus {
     pub reason: RetirementReason,
     pub message: String,
 }
 
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Debug, PartialEq, Eq, Clone, serde::Deserialize, serde::Serialize)]
 pub enum RetirementReason {
+    #[serde(rename = "other")]
     Other,
+    #[serde(rename = "invalid")]
     Invalid,
+    #[serde(rename = "security")]
     Security,
+    #[serde(rename = "deprecated")]
     Deprecated,
+    #[serde(rename = "renamed")]
     Renamed,
-}
-
-impl<'de> serde::Deserialize<'de> for RetirementReason {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let s: &str = serde::de::Deserialize::deserialize(deserializer)?;
-        match s {
-            "other" => Ok(RetirementReason::Other),
-            "invalid" => Ok(RetirementReason::Invalid),
-            "security" => Ok(RetirementReason::Security),
-            "deprecated" => Ok(RetirementReason::Deprecated),
-            "renamed" => Ok(RetirementReason::Renamed),
-            _ => Err(serde::de::Error::custom("unknown retirement reason type")),
-        }
-    }
 }
 
 impl RetirementReason {
@@ -964,7 +1066,52 @@ impl RetirementReason {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, serde::Deserialize)]
+#[derive(Debug, PartialEq, Clone)]
+pub struct SecurityAdvisory {
+    /// Advisory identifier (e.g. GHSA-xxxx-xxxx-xxxx or CVE-xxxx-xxxxx)
+    pub id: String,
+    /// Short description of the advisory
+    pub summary: String,
+    /// OSV web URL for the advisory
+    pub html_url: String,
+    /// Severity of the advisory
+    pub cvss_rating: Option<AdvisorySeverity>,
+    /// CVSS score (0.0–10.0)
+    pub cvss_score: Option<f32>,
+    /// OSV API URL for the advisory
+    pub api_url: String,
+    /// Other identifiers for the same vulnerability (e.g. a CVE id when the
+    /// primary id is a GHSA id, or vice versa).
+    pub aliases: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, serde::Serialize, serde::Deserialize)]
+pub enum AdvisorySeverity {
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "low")]
+    Low,
+    #[serde(rename = "medium")]
+    Medium,
+    #[serde(rename = "high")]
+    High,
+    #[serde(rename = "critical")]
+    Critical,
+}
+
+impl AdvisorySeverity {
+    pub fn to_str(&self) -> &'static str {
+        match self {
+            AdvisorySeverity::None => "none",
+            AdvisorySeverity::Low => "low",
+            AdvisorySeverity::Medium => "medium",
+            AdvisorySeverity::High => "high",
+            AdvisorySeverity::Critical => "critical",
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Clone)]
 pub struct Dependency {
     /// Version requirement of dependency
     pub requirement: Range,
@@ -980,10 +1127,10 @@ pub struct Dependency {
 
 static USER_AGENT: &str = concat!("Gleam v", env!("CARGO_PKG_VERSION"));
 
-fn validate_package_and_version(package: &str, version: &str) -> Result<(), ApiError> {
-    static PACKAGE_PATTERN: OnceLock<Regex> = OnceLock::new();
-    static VERSION_PATTERN: OnceLock<Regex> = OnceLock::new();
+static PACKAGE_PATTERN: OnceLock<Regex> = OnceLock::new();
+static VERSION_PATTERN: OnceLock<Regex> = OnceLock::new();
 
+fn validate_package_and_version(package: &str, version: &str) -> Result<(), ApiError> {
     let package_pattern = PACKAGE_PATTERN.get_or_init(|| Regex::new(r"^[a-z]\w*$").unwrap());
     let version_pattern =
         VERSION_PATTERN.get_or_init(|| Regex::new(r"^[a-zA-Z-0-9\._-]+$").unwrap());
@@ -1027,40 +1174,6 @@ fn verify_payload(mut signed: Signed, pem_public_key: &[u8]) -> Result<Vec<u8>, 
     }
 }
 
-/// Create a request to get the information for a package release.
-///
-pub fn api_get_package_release_request(
-    name: &str,
-    version: &str,
-    credentials: Option<&Credentials>,
-    config: &Config,
-) -> http::Request<Vec<u8>> {
-    let path = format!("packages/{name}/releases/{version}");
-    config
-        .api_request(Method::GET, &path)
-        .read_credentials(credentials)
-        .header("accept", "application/json")
-        .body(vec![])
-        .expect("get_package_release request")
-}
-
-/// Parse a response to get the information for a package release.
-///
-pub fn api_get_package_release_response(
-    response: http::Response<Vec<u8>>,
-) -> Result<Release<ReleaseMeta>, ApiError> {
-    let (parts, body) = response.into_parts();
-
-    match parts.status {
-        StatusCode::OK => Ok(serde_json::from_slice(&body)?),
-        StatusCode::NOT_FOUND => Err(ApiError::NotFound),
-        StatusCode::TOO_MANY_REQUESTS => Err(ApiError::RateLimited),
-        StatusCode::UNAUTHORIZED => Err(unauthorised_response(&parts.headers)),
-        StatusCode::FORBIDDEN => Err(ApiError::Forbidden),
-        status => Err(ApiError::unexpected_response(status, body)),
-    }
-}
-
 /// Create a device authorisation, kicking off the Hex oauth flow.
 pub fn oauth_device_authorisation_request(
     hex_oauth_client_id: &str,
@@ -1094,7 +1207,8 @@ pub fn oauth_device_authorisation_response(
         status => return Err(ApiError::unexpected_response(status, body)),
     };
 
-    let data: DeviceAuthorisationResponseBody = serde_json::from_slice(&body)?;
+    let data: DeviceAuthorisationResponseBody =
+        serde_json::from_slice(&body).map_err(ApiError::Json)?;
     let poll_interval = Duration::from_secs(data.poll_interval_seconds);
     let verification_uri = data
         .verification_uri_complete
@@ -1153,7 +1267,7 @@ impl OAuthDeviceAuthorisation {
             status => return Err(ApiError::unexpected_response(status, body)),
         };
 
-        let data: PollResponseBody = serde_json::from_slice(&body)?;
+        let data: PollResponseBody = serde_json::from_slice(&body).map_err(ApiError::Json)?;
         match data.into_result() {
             Ok(tokens) => Ok(PollStep::Done(tokens)),
 
@@ -1278,7 +1392,7 @@ pub fn oauth_refresh_token_response(
         status => return Err(ApiError::unexpected_response(status, body)),
     };
 
-    Ok(serde_json::from_slice(&body)?)
+    serde_json::from_slice(&body).map_err(ApiError::Json)
 }
 
 /// Get information about the currently authenticated user.
@@ -1299,7 +1413,7 @@ pub fn get_me_response(response: http::Response<Vec<u8>>) -> Result<Me, ApiError
         status => return Err(ApiError::unexpected_response(status, body)),
     };
 
-    Ok(serde_json::from_slice(&body)?)
+    serde_json::from_slice(&body).map_err(ApiError::Json)
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, serde::Deserialize)]
@@ -1324,7 +1438,7 @@ pub fn revoke_oauth_token_by_hash_request(
         .write_credentials(credentials)
         .header("accept", "application/json")
         .body(body)
-        .expect("api_get_package_release_request request")
+        .expect("revoke_oauth_token_by_hash_request request")
 }
 
 /// Parse a response to revoke an OAuth token.

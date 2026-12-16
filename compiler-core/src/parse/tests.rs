@@ -1,4 +1,6 @@
-use crate::ast::SrcSpan;
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021 The Gleam contributors
+
 use crate::parse::error::{
     InvalidUnicodeEscapeError, LexicalError, LexicalErrorType, ParseError, ParseErrorType,
 };
@@ -6,6 +8,7 @@ use crate::parse::lexer::make_tokenizer;
 use crate::parse::token::Token;
 use crate::warning::WarningEmitter;
 use camino::Utf8PathBuf;
+use src_span::SrcSpan;
 
 use ecow::EcoString;
 use itertools::Itertools;
@@ -78,12 +81,12 @@ fn int_tests() {
     assert_error!(
         "0b012",
         ParseError {
-            error: ParseErrorType::LexError {
+            error: Box::new(ParseErrorType::LexError {
                 error: LexicalError {
                     error: LexicalErrorType::DigitOutOfRadix,
                     location: SrcSpan { start: 4, end: 4 },
                 }
-            },
+            }),
             location: SrcSpan { start: 4, end: 4 },
         }
     );
@@ -91,12 +94,12 @@ fn int_tests() {
     assert_error!(
         "0o12345678",
         ParseError {
-            error: ParseErrorType::LexError {
+            error: Box::new(ParseErrorType::LexError {
                 error: LexicalError {
                     error: LexicalErrorType::DigitOutOfRadix,
                     location: SrcSpan { start: 9, end: 9 },
                 }
-            },
+            }),
             location: SrcSpan { start: 9, end: 9 },
         }
     );
@@ -104,12 +107,12 @@ fn int_tests() {
     assert_error!(
         "0x",
         ParseError {
-            error: ParseErrorType::LexError {
+            error: Box::new(ParseErrorType::LexError {
                 error: LexicalError {
                     error: LexicalErrorType::RadixIntNoValue,
                     location: SrcSpan { start: 1, end: 1 },
                 }
-            },
+            }),
             location: SrcSpan { start: 1, end: 1 },
         }
     );
@@ -117,12 +120,12 @@ fn int_tests() {
     assert_error!(
         "1_000_",
         ParseError {
-            error: ParseErrorType::LexError {
+            error: Box::new(ParseErrorType::LexError {
                 error: LexicalError {
                     error: LexicalErrorType::NumTrailingUnderscore,
                     location: SrcSpan { start: 5, end: 5 },
                 }
-            },
+            }),
             location: SrcSpan { start: 5, end: 5 },
         }
     );
@@ -133,12 +136,12 @@ fn string_bad_character_escape() {
     assert_error!(
         r#""\g""#,
         ParseError {
-            error: ParseErrorType::LexError {
+            error: Box::new(ParseErrorType::LexError {
                 error: LexicalError {
                     error: LexicalErrorType::BadStringEscape,
                     location: SrcSpan { start: 1, end: 2 },
                 }
-            },
+            }),
             location: SrcSpan { start: 1, end: 2 },
         }
     );
@@ -149,12 +152,12 @@ fn string_bad_character_escape_leading_backslash() {
     assert_error!(
         r#""\\\g""#,
         ParseError {
-            error: ParseErrorType::LexError {
+            error: Box::new(ParseErrorType::LexError {
                 error: LexicalError {
                     error: LexicalErrorType::BadStringEscape,
                     location: SrcSpan { start: 3, end: 4 },
                 }
-            },
+            }),
             location: SrcSpan { start: 3, end: 4 },
         }
     );
@@ -165,14 +168,14 @@ fn string_freestanding_unicode_escape_sequence() {
     assert_error!(
         r#""\u""#,
         ParseError {
-            error: ParseErrorType::LexError {
+            error: Box::new(ParseErrorType::LexError {
                 error: LexicalError {
                     error: LexicalErrorType::InvalidUnicodeEscape(
                         InvalidUnicodeEscapeError::MissingOpeningBrace,
                     ),
                     location: SrcSpan { start: 2, end: 3 },
                 }
-            },
+            }),
             location: SrcSpan { start: 2, end: 3 },
         }
     );
@@ -183,14 +186,14 @@ fn string_unicode_escape_sequence_no_braces() {
     assert_error!(
         r#""\u65""#,
         ParseError {
-            error: ParseErrorType::LexError {
+            error: Box::new(ParseErrorType::LexError {
                 error: LexicalError {
                     error: LexicalErrorType::InvalidUnicodeEscape(
                         InvalidUnicodeEscapeError::MissingOpeningBrace,
                     ),
                     location: SrcSpan { start: 2, end: 3 },
                 }
-            },
+            }),
             location: SrcSpan { start: 2, end: 3 },
         }
     );
@@ -201,14 +204,14 @@ fn string_unicode_escape_sequence_invalid_hex() {
     assert_error!(
         r#""\u{z}""#,
         ParseError {
-            error: ParseErrorType::LexError {
+            error: Box::new(ParseErrorType::LexError {
                 error: LexicalError {
                     error: LexicalErrorType::InvalidUnicodeEscape(
                         InvalidUnicodeEscapeError::ExpectedHexDigitOrCloseBrace,
                     ),
                     location: SrcSpan { start: 4, end: 5 },
                 }
-            },
+            }),
             location: SrcSpan { start: 4, end: 5 },
         }
     );
@@ -219,14 +222,14 @@ fn string_unclosed_unicode_escape_sequence() {
     assert_error!(
         r#""\u{039a""#,
         ParseError {
-            error: ParseErrorType::LexError {
+            error: Box::new(ParseErrorType::LexError {
                 error: LexicalError {
                     error: LexicalErrorType::InvalidUnicodeEscape(
                         InvalidUnicodeEscapeError::ExpectedHexDigitOrCloseBrace,
                     ),
                     location: SrcSpan { start: 8, end: 9 },
                 }
-            },
+            }),
             location: SrcSpan { start: 8, end: 9 },
         }
     );
@@ -237,14 +240,14 @@ fn string_empty_unicode_escape_sequence() {
     assert_error!(
         r#""\u{}""#,
         ParseError {
-            error: ParseErrorType::LexError {
+            error: Box::new(ParseErrorType::LexError {
                 error: LexicalError {
                     error: LexicalErrorType::InvalidUnicodeEscape(
                         InvalidUnicodeEscapeError::InvalidNumberOfHexDigits,
                     ),
                     location: SrcSpan { start: 1, end: 5 },
                 }
-            },
+            }),
             location: SrcSpan { start: 1, end: 5 },
         }
     );
@@ -255,14 +258,14 @@ fn string_overlong_unicode_escape_sequence() {
     assert_error!(
         r#""\u{0011f601}""#,
         ParseError {
-            error: ParseErrorType::LexError {
+            error: Box::new(ParseErrorType::LexError {
                 error: LexicalError {
                     error: LexicalErrorType::InvalidUnicodeEscape(
                         InvalidUnicodeEscapeError::InvalidNumberOfHexDigits,
                     ),
                     location: SrcSpan { start: 1, end: 13 },
                 }
-            },
+            }),
             location: SrcSpan { start: 1, end: 13 },
         }
     );
@@ -273,14 +276,14 @@ fn string_invalid_unicode_escape_sequence() {
     assert_error!(
         r#""\u{110000}""#,
         ParseError {
-            error: ParseErrorType::LexError {
+            error: Box::new(ParseErrorType::LexError {
                 error: LexicalError {
                     error: LexicalErrorType::InvalidUnicodeEscape(
                         InvalidUnicodeEscapeError::InvalidCodepoint,
                     ),
                     location: SrcSpan { start: 1, end: 11 },
                 }
-            },
+            }),
             location: SrcSpan { start: 1, end: 11 },
         }
     );
@@ -292,7 +295,7 @@ fn bit_array() {
     assert_error!(
         "let x = <<1:unit(0)>> x",
         ParseError {
-            error: ParseErrorType::InvalidBitArrayUnit,
+            error: Box::new(ParseErrorType::InvalidBitArrayUnit),
             location: SrcSpan { start: 17, end: 18 }
         }
     );
@@ -303,7 +306,7 @@ fn bit_array1() {
     assert_error!(
         "let x = <<1:unit(257)>> x",
         ParseError {
-            error: ParseErrorType::InvalidBitArrayUnit,
+            error: Box::new(ParseErrorType::InvalidBitArrayUnit),
             location: SrcSpan { start: 17, end: 20 }
         }
     );
@@ -315,7 +318,7 @@ fn bit_array2() {
     assert_error!(
         "case <<>> { <<<<1>>:bits>> -> 1 }",
         ParseError {
-            error: ParseErrorType::NestedBitArrayPattern,
+            error: Box::new(ParseErrorType::NestedBitArrayPattern),
             location: SrcSpan { start: 14, end: 19 }
         }
     );
@@ -328,12 +331,12 @@ fn triple_equals() {
         "let wobble:Int = 32
         wobble === 42",
         ParseError {
-            error: ParseErrorType::LexError {
+            error: Box::new(ParseErrorType::LexError {
                 error: LexicalError {
                     error: LexicalErrorType::InvalidTripleEqual,
                     location: SrcSpan { start: 35, end: 38 },
                 }
-            },
+            }),
             location: SrcSpan { start: 35, end: 38 },
         }
     );
@@ -345,22 +348,172 @@ fn triple_equals_with_whitespace() {
         "let wobble:Int = 32
         wobble ==     = 42",
         ParseError {
-            error: ParseErrorType::OpNakedRight,
+            error: Box::new(ParseErrorType::OpNakedRight),
             location: SrcSpan { start: 35, end: 37 },
         }
     );
 }
 
-// https://github.com/gleam-lang/gleam/issues/1231
 #[test]
-fn pointless_spread() {
+fn invalid_assignment_shorthand_plus_equals() {
     assert_error!(
-        "let xs = [] [..xs]",
-        ParseError {
-            error: ParseErrorType::ListSpreadWithoutElements,
-            location: SrcSpan { start: 12, end: 18 },
-        }
+        "let wobble: Int = 32
+wobble += 1"
     );
+}
+
+#[test]
+fn invalid_assignment_shorthand_plus_plus() {
+    assert_error!(
+        "let wobble: Int = 32
+wobble++"
+    );
+}
+
+#[test]
+fn invalid_assignment_shorthand_minus_equals() {
+    assert_error!(
+        "let wobble: Int = 32
+wobble -= 1"
+    );
+}
+
+#[test]
+fn invalid_assignment_shorthand_times_equals() {
+    assert_error!(
+        "let wobble: Int = 32
+wobble *= 1"
+    );
+}
+
+#[test]
+fn invalid_assignment_shorthand_divide_equals() {
+    assert_error!(
+        "let wobble: Int = 32
+wobble /= 1"
+    );
+}
+
+#[test]
+fn invalid_assignment_shorthand_modulo_equals() {
+    assert_error!(
+        "let wobble: Int = 32
+wobble %= 1"
+    );
+}
+
+#[test]
+fn merge_conflict_full() {
+    assert_error!(
+        "<<<<<<< HEAD
+  io.println(\"Hello Wibble!\")
+=======
+  io.println(\"Hello Wobble!\")
+>>>>>>> main"
+    );
+}
+
+#[test]
+fn merge_conflict_equals() {
+    assert_error!(
+        "let wobble: Int = 32
+======="
+    );
+}
+
+#[test]
+fn six_equals_not_merge_conflict() {
+    assert_error!(
+        "let wobble: Int = 32
+======"
+    );
+}
+
+#[test]
+fn merge_conflict_lt() {
+    assert_error!(
+        "let wobble: Int = 32
+<<<<<<<"
+    );
+}
+
+#[test]
+fn merge_conflict_lt_with_head() {
+    assert_error!(
+        "let wobble: Int = 32
+<<<<<<< HEAD"
+    );
+}
+
+#[test]
+fn four_lt_not_merge_conflict() {
+    assert_error!(
+        "let wobble: Int = 32
+<<<<"
+    );
+}
+
+#[test]
+fn five_lt_not_merge_conflict() {
+    assert_error!(
+        "let wobble: Int = 32
+<<<<<"
+    );
+}
+
+#[test]
+fn six_lt_not_merge_conflict() {
+    assert_error!(
+        "let wobble: Int = 32
+<<<<<<"
+    );
+}
+
+#[test]
+fn merge_conflict_gt() {
+    assert_error!(
+        "let wobble: Int = 32
+>>>>>>>"
+    );
+}
+
+#[test]
+fn merge_conflict_gt_with_branch_name() {
+    assert_error!(
+        "let wobble: Int = 32
+>>>>>>> main"
+    );
+}
+
+#[test]
+fn four_gt_not_merge_conflict() {
+    assert_error!(
+        "let wobble: Int = 32
+>>>>"
+    );
+}
+
+#[test]
+fn five_gt_not_merge_conflict() {
+    assert_error!(
+        "let wobble: Int = 32
+>>>>>"
+    );
+}
+
+#[test]
+fn six_gt_not_merge_conflict() {
+    assert_error!(
+        "let wobble: Int = 32
+>>>>>>"
+    );
+}
+
+// The error for this invalid syntax been moved to type checker, so that the
+// langauge server can provide a fix for it.
+#[test]
+fn pointless_list_prepend_should_parse() {
+    assert_parse!("let xs = [] [..xs]");
 }
 
 // https://github.com/gleam-lang/gleam/issues/1613
@@ -372,7 +525,7 @@ fn anonymous_function_labeled_arguments() {
 }",
         ParseError {
             location: SrcSpan { start: 24, end: 31 },
-            error: ParseErrorType::UnexpectedLabel
+            error: Box::new(ParseErrorType::UnexpectedLabel)
         }
     );
 }
@@ -383,7 +536,7 @@ fn no_let_binding() {
         "wibble = 32",
         ParseError {
             location: SrcSpan { start: 7, end: 8 },
-            error: ParseErrorType::NoLetBinding
+            error: Box::new(ParseErrorType::NoLetBinding)
         }
     );
 }
@@ -394,7 +547,7 @@ fn no_let_binding1() {
         "wibble:Int = 32",
         ParseError {
             location: SrcSpan { start: 6, end: 7 },
-            error: ParseErrorType::NoLetBinding
+            error: Box::new(ParseErrorType::NoLetBinding)
         }
     );
 }
@@ -406,7 +559,7 @@ fn no_let_binding2() {
         wobble = 42",
         ParseError {
             location: SrcSpan { start: 35, end: 36 },
-            error: ParseErrorType::NoLetBinding
+            error: Box::new(ParseErrorType::NoLetBinding)
         }
     );
 }
@@ -417,7 +570,7 @@ fn no_let_binding3() {
         "[x] = [2]",
         ParseError {
             location: SrcSpan { start: 4, end: 5 },
-            error: ParseErrorType::NoLetBinding
+            error: Box::new(ParseErrorType::NoLetBinding)
         }
     );
 }
@@ -439,7 +592,7 @@ fn no_eq_after_binding() {
         "let wibble",
         ParseError {
             location: SrcSpan { start: 4, end: 10 },
-            error: ParseErrorType::ExpectedEqual
+            error: Box::new(ParseErrorType::ExpectedEqual)
         }
     );
 }
@@ -451,7 +604,7 @@ fn no_eq_after_binding1() {
         wibble = 4",
         ParseError {
             location: SrcSpan { start: 4, end: 10 },
-            error: ParseErrorType::ExpectedEqual
+            error: Box::new(ParseErrorType::ExpectedEqual)
         }
     );
 }
@@ -634,6 +787,33 @@ fn assign_left_hand_side_of_concat_pattern() {
     );
 }
 
+#[test]
+fn discard_infix_and_match_suffix_of_concat_pattern() {
+    assert_error!(
+        r#"case "" {
+    "prefix" <> _ <> "suffix" -> Nil
+}"#
+    );
+}
+
+#[test]
+fn assign_infix_and_match_suffix_of_concat_pattern() {
+    assert_error!(
+        r#"case "" {
+    "prefix" <> infix <> "suffix" -> infix
+}"#
+    );
+}
+
+#[test]
+fn incomplete_suffix_match_in_concat_pattern() {
+    assert_error!(
+        r#"case "" {
+    "prefix" <> wibble <> -> wibble
+}"#
+    );
+}
+
 // https://github.com/gleam-lang/gleam/issues/1890
 #[test]
 fn valueless_list_spread_expression() {
@@ -711,6 +891,17 @@ fn unknown_external_target() {
     assert_module_error!(
         r#"
 @external(erl, "one", "two")
+pub fn one(x: Int) -> Int {
+  todo
+}"#
+    );
+}
+
+#[test]
+fn external_with_no_arguments() {
+    assert_module_error!(
+        r#"
+@external
 pub fn one(x: Int) -> Int {
   todo
 }"#
@@ -1434,6 +1625,148 @@ fn newline_tokens() {
     );
 }
 
+#[test]
+fn crlf_source_exact_tokens() {
+    let src = "pub fn add(_x) {\r\n  Wibble\r\n}\r\n";
+    assert_eq!(
+        make_tokenizer(src).collect_vec(),
+        [
+            Ok((0, Token::Pub, 3)),
+            Ok((4, Token::Fn, 6)),
+            Ok((7, Token::Name { name: "add".into() }, 10)),
+            Ok((10, Token::LeftParen, 11)),
+            Ok((11, Token::DiscardName { name: "_x".into() }, 13)),
+            Ok((13, Token::RightParen, 14)),
+            Ok((15, Token::LeftBrace, 16)),
+            Ok((16, Token::NewLine, 18)),
+            Ok((
+                20,
+                Token::UpName {
+                    name: "Wibble".into()
+                },
+                26
+            )),
+            Ok((26, Token::NewLine, 28)),
+            Ok((28, Token::RightBrace, 29)),
+            Ok((29, Token::NewLine, 31)),
+        ]
+    );
+}
+
+#[test]
+fn lone_carriage_return_exact_tokens() {
+    assert_eq!(
+        make_tokenizer("a\rb").collect_vec(),
+        [
+            Ok((0, Token::Name { name: "a".into() }, 1)),
+            Ok((1, Token::NewLine, 2)),
+            Ok((2, Token::Name { name: "b".into() }, 3)),
+        ]
+    );
+    assert_eq!(
+        make_tokenizer("a\r").collect_vec(),
+        [
+            Ok((0, Token::Name { name: "a".into() }, 1)),
+            Ok((1, Token::NewLine, 2)),
+        ]
+    );
+}
+
+#[test]
+fn unrecognized_non_ascii_char_error() {
+    let src = "let é = 1";
+    assert_eq!(
+        make_tokenizer(src).take(2).collect_vec(),
+        [
+            Ok((0, Token::Let, 3)),
+            Err(LexicalError {
+                error: LexicalErrorType::UnrecognizedToken { token: 'é' },
+                location: SrcSpan { start: 4, end: 4 },
+            }),
+        ]
+    );
+}
+
+#[test]
+fn doc_comment_with_multibyte_char_at_eof() {
+    let src = "/// café";
+    assert_eq!(
+        make_tokenizer(src).collect_vec(),
+        [Ok((
+            3,
+            Token::CommentDoc {
+                content: " café".into()
+            },
+            9
+        ))]
+    );
+}
+
+#[test]
+fn string_containing_crlf_collapses_to_newline() {
+    let src = "\"a\r\nb\"";
+    assert_eq!(
+        make_tokenizer(src).collect_vec(),
+        [Ok((
+            0,
+            Token::String {
+                value: "a\nb".into()
+            },
+            6
+        ))]
+    );
+}
+
+#[test]
+fn string_containing_lone_carriage_return_collapses_to_newline() {
+    let src = "\"a\rb\"";
+    assert_eq!(
+        make_tokenizer(src).collect_vec(),
+        [Ok((
+            0,
+            Token::String {
+                value: "a\nb".into()
+            },
+            5
+        ))]
+    );
+}
+
+#[test]
+fn string_starting_with_crlf_collapses_to_newline() {
+    let src = "\"\r\nfoo\"";
+    assert_eq!(
+        make_tokenizer(src).collect_vec(),
+        [Ok((
+            0,
+            Token::String {
+                value: "\nfoo".into()
+            },
+            7
+        ))]
+    );
+}
+
+#[test]
+fn non_ascii_source_exact_tokens() {
+    let src = "let x = \"héllo\"";
+    assert_eq!(
+        make_tokenizer(src).collect_vec(),
+        [
+            Ok((0, Token::Let, 3)),
+            Ok((4, Token::Name { name: "x".into() }, 5)),
+            Ok((6, Token::Equal, 7)),
+            Ok((
+                8,
+                Token::String {
+                    value: "héllo".into()
+                },
+                16
+            )),
+        ]
+    );
+}
+
 // https://github.com/gleam-lang/gleam/issues/1756
 #[test]
 fn arithmetic_in_guards() {
@@ -1855,6 +2188,47 @@ type Wibble {
 }
 
 #[test]
+fn deprecation_attribute_on_import() {
+    assert_module_error!(
+        r#"
+@deprecated("reason")
+import gleam/io
+"#
+    );
+}
+
+#[test]
+fn internal_attribute_on_import() {
+    assert_module_error!(
+        r#"
+@internal
+import gleam/io
+"#
+    );
+}
+
+#[test]
+fn external_attribute_on_import() {
+    assert_module_error!(
+        r#"
+@external(erlang, "one", "two")
+import gleam/io
+"#
+    );
+}
+
+#[test]
+fn target_and_deprecation_attributes_on_import() {
+    assert_module_error!(
+        r#"
+@target(erlang)
+@deprecated("reason")
+import gleam/io
+"#
+    );
+}
+
+#[test]
 fn target_attribute_on_type_variant() {
     assert_module_error!(
         r#"
@@ -2174,13 +2548,18 @@ const wibble = [1, 2, ..]
 }
 
 #[test]
-fn prepend_no_elements_to_const_list() {
-    assert_module_error!(
-        "
-const wibble = [2, 3]
-const wobble = [..wibble]
-"
-    );
+fn parse_negative_binary_number() {
+    assert_parse_module!("pub fn main() { -0b101 }");
+}
+
+#[test]
+fn parse_negative_octal_number() {
+    assert_parse_module!("pub fn main() { -0o157 }");
+}
+
+#[test]
+fn parse_negative_hexadecimal_number() {
+    assert_parse_module!("pub fn main() { -0x6f }");
 }
 
 #[test]
@@ -2446,5 +2825,285 @@ fn parsing_invalid_deprecation_message() {
 @deprecated(Upname)
 fn wibble() -> Nil
 "#
+    );
+}
+
+#[test]
+fn error_message_when_using_discard_pattern_for_function_name() {
+    assert_module_error!("fn _wibble() -> Nil");
+}
+
+#[test]
+fn error_message_when_using_discard_pattern_for_constant_name() {
+    assert_module_error!("const _wibble = 1");
+}
+
+#[test]
+fn error_message_when_using_discard_pattern_for_module_name() {
+    assert_module_error!("import _wibble");
+}
+
+#[test]
+fn error_message_when_using_discard_pattern_for_as_pattern() {
+    assert_module_error!(
+        "pub fn main() {
+  case todo {
+    wibble as _wobble -> todo
+  }
+}"
+    );
+}
+
+#[test]
+fn missing_constructor_name_with_multiple_fields() {
+    assert_module_error!(
+        r#"
+pub type Wibble(a) {
+  field: Int,
+  other: a
+}
+"#
+    );
+}
+
+#[test]
+fn lowercase_constructor_name_in_custom_type() {
+    assert_module_error!(
+        r#"
+pub type Wibble {
+  wibble(Int, String)
+}
+"#
+    );
+}
+
+#[test]
+fn record_trailing_update_const() {
+    assert_module_error!(
+        "
+pub type Wibble {
+    Wibble(field1: Int, field2: Int)
+}
+
+const wibble = Wibble(1, 2)
+const wobble = Wibble(field1: 0, ..wibble)
+        "
+    );
+}
+
+#[test]
+fn record_trailing_update_no_close_paran_const() {
+    assert_module_error!(
+        "
+pub type Wibble {
+    Wibble(field1: Int, field2: Int)
+}
+
+const wibble = Wibble(1, 2)
+const wobble = Wibble(field1: 0, ..wibble
+
+pub fn main() {
+  todo
+}
+        "
+    );
+}
+
+#[test]
+fn record_trailing_dot_dot_const() {
+    assert_module_error!(
+        "
+pub type Wibble {
+    Wibble(field1: Int, field2: Int)
+}
+
+const wibble = Wibble(1, 2)
+const wobble = Wibble(field1: 0, ..)
+        "
+    );
+}
+
+#[test]
+fn record_trailing_update_variable() {
+    assert_module_error!(
+        "
+pub type Wibble {
+    Wibble(field1: Int, field2: Int)
+}
+
+pub fn main() {
+  let wibble = Wibble(1, 2)
+  let wobble = Wibble(field1: 0, ..wibble)
+}
+        "
+    );
+}
+
+#[test]
+fn record_trailing_dot_dot_variable() {
+    assert_module_error!(
+        "
+pub type Wibble {
+    Wibble(field1: Int, field2: Int)
+}
+
+pub fn main() {
+  let wibble = Wibble(1, 2)
+  let wobble = Wibble(field1: 0, ..)
+}
+        "
+    );
+}
+
+#[test]
+fn record_trailing_update_no_close_paran_variable() {
+    assert_module_error!(
+        "
+pub type Wibble {
+    Wibble(field1: Int, field2: Int)
+}
+
+pub fn main() {
+  let wibble = Wibble(1, 2)
+  let wobble = Wibble(field1: 0, ..wibble
+}
+        "
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/6192
+#[test]
+fn pipeline_in_constant_does_not_panic() {
+    assert_module_error!("pub const wibble = 1 |> wobble");
+}
+
+#[test]
+fn module_constant_called_as_record_constructor() {
+    assert_module_error!(
+        "
+pub type Wibble {
+  Wibble(Int)
+}
+
+pub const wibble = Wibble
+pub const invalid = wibble(1)
+"
+    );
+}
+
+#[test]
+fn error_message_for_missing_comma_after_record_field() {
+    assert_module_error!(
+        "
+pub type Wibble {
+  Wibble(Int String)
+}
+"
+    );
+}
+
+#[test]
+fn error_message_for_missing_comma_after_record_field_on_multiple_lines() {
+    assert_module_error!(
+        "
+pub type Wibble {
+  Wibble(
+    wibble: Int
+    wobble: String
+  )
+}
+"
+    );
+}
+
+#[test]
+fn do_not_suggest_comma_for_totally_invalid_record_definition() {
+    assert_module_error!(
+        "
+pub type Wibble {
+  Wibble(
+    wibble: Int
+  }
+}
+"
+    );
+}
+
+#[test]
+fn suggest_missing_comma_for_invalid_tuple_element() {
+    assert_error!("#(1, 2 3)");
+}
+
+#[test]
+fn do_not_suggest_missing_comma_for_totally_invalid_tuple_element() {
+    assert_error!("#(1, 2 pub");
+}
+
+#[test]
+fn suggest_missing_comma_for_invalid_tuple_pattern_element() {
+    assert_module_error!(
+        "pub fn go(x) {
+  case x {
+    #(1, wibble wobble) -> wibble + wobble
+    _ -> 11
+  }
+}"
+    );
+}
+
+#[test]
+fn suggest_missing_comma_for_invalid_function_param() {
+    assert_module_error!("pub fn go(wibble: Int wobble: String) {}");
+}
+
+#[test]
+fn suggest_missing_comma_for_invalid_generic_in_type_definition() {
+    assert_module_error!("type Wibble(first second)");
+}
+
+#[test]
+fn suggest_missing_comma_for_invalid_function_type() {
+    assert_module_error!("fn wibble() -> fn(a b) -> Int {}");
+}
+
+#[test]
+fn suggest_missing_comma_for_invalid_tuple_type() {
+    assert_module_error!("fn wibble() -> #(Int second)");
+}
+
+#[test]
+fn suggest_missing_comma_for_custom_type() {
+    assert_module_error!("fn wibble() -> Wibble(Int second)");
+}
+
+#[test]
+fn suggest_missing_comma_for_bit_array_expression() {
+    assert_error!("<<1:32 11:32>>");
+}
+
+#[test]
+fn suggest_missing_comma_for_bit_array_constant() {
+    assert_module_error!("const wibble = <<1:32 11:32>>");
+}
+
+#[test]
+fn suggest_missing_comma_for_bit_array_pattern() {
+    assert_module_error!(
+        "pub fn go(x) {
+  case x {
+    <<1:32 11:32>> -> todo
+    _ -> todo
+  }
+}"
+    );
+}
+
+#[test]
+fn suggest_missing_comma_for_invalid_use_assignment() {
+    assert_module_error!(
+        "pub fn go(x) {
+  use first second <- wibble
+  todo
+}"
     );
 }
