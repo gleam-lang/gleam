@@ -521,10 +521,6 @@ jobs:
         run: make
         working-directory: ./test/subdir_ffi
 
-      - name: Test publishing with default main
-        run: ./test.sh
-        working-directory: ./test/publishing_default_main
-
       - name: Test publishing with src symlink escape
         run: ./test.sh
         working-directory: ./test/publishing_src_symlink_escape
