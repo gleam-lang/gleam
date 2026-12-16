@@ -53,7 +53,7 @@ export const Container$isContainer = (value) => value instanceof Container;
 export const Container$Container$x = (value) => value.x;
 export const Container$Container$0 = (value) => value.x;
 
-let main$let$x;
+var main$let$x;
 
 export function main() {
   let x = main$let$x ??= new Some(42);

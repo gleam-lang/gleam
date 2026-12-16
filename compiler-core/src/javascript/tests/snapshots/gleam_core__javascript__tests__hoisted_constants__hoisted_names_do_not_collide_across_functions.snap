@@ -18,8 +18,8 @@ expression: "\n   pub fn one() {\n     let x = [1]\n     x\n   }\n\n   pub fn tw
 ----- COMPILED JAVASCRIPT
 import { List$Empty$const as $List$Empty$const, prepend as listPrepend } from "../gleam.mjs";
 
-let one$let$x;
-let two$let$x;
+var one$let$x;
+var two$let$x;
 
 export function one() {
   let x = one$let$x ??= listPrepend(1, $List$Empty$const);

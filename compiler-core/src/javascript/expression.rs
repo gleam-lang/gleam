@@ -1363,7 +1363,14 @@ impl<'module, 'a, 'doc> Generator<'module, 'a, 'doc> {
     }
 
     fn hoisted_constant_name(&self, local_name: &EcoString) -> EcoString {
-        eco_format!("{}$let${local_name}", self.function_name)
+        let base = eco_format!("{}$let${local_name}", self.function_name);
+        let mut name = base.clone();
+        let mut suffix: usize = 0;
+        while self.hoisted_constants.contains(&name) {
+            suffix += 1;
+            name = eco_format!("{base}${suffix}");
+        }
+        name
     }
 
     fn is_hoistable_constant(expression: &TypedExpr) -> bool {
@@ -1377,7 +1384,57 @@ impl<'module, 'a, 'doc> Generator<'module, 'a, 'doc> {
             expression,
             TypedExpr::List { elements, .. } if elements.is_empty()
         );
-        !is_trivial && expression.is_literal()
+        !is_trivial && Self::is_constant(expression)
+    }
+
+    /// Like `TypedExpr::is_literal`, but also looks at a list's tail and at
+    /// the options (such as `size`) of bit array segments, which `is_literal`
+    /// ignores.
+    fn is_constant(expression: &TypedExpr) -> bool {
+        match expression {
+            TypedExpr::List { elements, tail, .. } => {
+                elements.iter().all(Self::is_constant)
+                    && tail.as_deref().is_none_or(Self::is_constant)
+            }
+
+            TypedExpr::Tuple { elements, .. } => elements.iter().all(Self::is_constant),
+
+            TypedExpr::BitArray { segments, .. } => segments.iter().all(|segment| {
+                Self::is_constant(&segment.value)
+                    && segment
+                        .options
+                        .iter()
+                        .all(|option| option.value().is_none_or(Self::is_constant))
+            }),
+
+            TypedExpr::Call { fun, arguments, .. } => {
+                fun.is_record_literal()
+                    && arguments
+                        .iter()
+                        .all(|argument| Self::is_constant(&argument.value))
+            }
+
+            TypedExpr::Int { .. }
+            | TypedExpr::Float { .. }
+            | TypedExpr::String { .. }
+            | TypedExpr::Block { .. }
+            | TypedExpr::Pipeline { .. }
+            | TypedExpr::Var { .. }
+            | TypedExpr::Fn { .. }
+            | TypedExpr::BinOp { .. }
+            | TypedExpr::Case { .. }
+            | TypedExpr::RecordAccess { .. }
+            | TypedExpr::PositionalAccess { .. }
+            | TypedExpr::ModuleSelect { .. }
+            | TypedExpr::TupleIndex { .. }
+            | TypedExpr::Todo { .. }
+            | TypedExpr::Panic { .. }
+            | TypedExpr::Echo { .. }
+            | TypedExpr::RecordUpdate { .. }
+            | TypedExpr::NegateBool { .. }
+            | TypedExpr::NegateInt { .. }
+            | TypedExpr::Invalid { .. } => expression.is_literal(),
+        }
     }
 
     fn simple_variable_assignment(

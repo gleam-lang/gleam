@@ -35,7 +35,7 @@ export const Wibble$Wibble$2 = (value) => value.b;
 export const Wibble$Wibble$s = (value) => value.s;
 export const Wibble$Wibble$3 = (value) => value.s;
 
-let main$let$record;
+var main$let$record;
 
 export function main() {
   let record = main$let$record ??= new Wibble(1, 3.14, true, "Hello");

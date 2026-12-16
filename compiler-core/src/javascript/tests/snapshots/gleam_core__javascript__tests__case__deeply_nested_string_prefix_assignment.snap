@@ -49,7 +49,7 @@ class Wabble extends $CustomType {
   }
 }
 
-let main$let$tmp;
+var main$let$tmp;
 
 export function main() {
   let tmp = main$let$tmp ??= new Wibble(new Wobble(new Wabble([42, "wibble"])));

@@ -99,3 +99,90 @@ fn literals_not_bound_by_let_are_not_hoisted() {
    "#,
     );
 }
+
+#[test]
+fn same_name_in_two_anonymous_functions() {
+    assert_js!(
+        r#"
+    pub fn main() {
+      let a = fn() {
+        let x = [1, 2]
+        x
+      }
+      let b = fn() {
+        let x = [3, 4]
+        x
+      }
+      #(a,b)
+    }
+    "#,
+    );
+}
+
+#[test]
+fn same_name_in_two_case_branches() {
+    assert_js!(
+        r#"
+pub fn go(x) {
+    case x {
+        1 -> {
+            let y = #(1)
+            y
+        }
+        _ -> {
+            let y = #(2)
+            y
+        }
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn list_with_variable_tail_is_not_hoisted() {
+    assert_js!(
+        r#"
+pub fn go(rest) {
+  let xs = [1, ..rest]
+  xs
+}
+"#,
+    );
+}
+
+#[test]
+fn list_with_constant_tail_is_hoisted() {
+    assert_js!(
+        r#"
+pub fn go() {
+  let xs = [1, ..[2, 3]]
+  xs
+}
+"#,
+    );
+}
+
+#[test]
+fn bit_array_with_variable_size_is_not_hoisted() {
+    assert_js!(
+        r#"
+pub fn go(n) {
+  let bits = <<1:size(n)>>
+  bits
+}
+"#,
+    );
+}
+
+#[test]
+fn bit_array_with_constant_size_is_hoisted() {
+    assert_js!(
+        r#"
+pub fn go() {
+  let bits = <<1:size(16)>>
+  bits
+}
+"#,
+    );
+}

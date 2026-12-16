@@ -957,14 +957,14 @@ impl<'a, 'doc> Generator<'a> {
             }
         }
 
-        // Constnats hoisted out of functions are declared before them as
-        // uninitialised `let`s, which each function fills in with `??=`
+        // Constants hoisted out of functions are declared before them as
+        // uninitialised `var`s, which each function fills in with `??=`
         // the first time it's called
         if !self.hoisted_constants.is_empty() {
             let declarations = self
                 .hoisted_constants
                 .iter()
-                .map(|name| docvec![arena, LET_SPACE_DOCUMENT, name.clone(), SEMICOLON_DOCUMENT]);
+                .map(|name| docvec![arena, "var ", name.clone(), SEMICOLON_DOCUMENT]);
             definitions.push(arena.join(declarations, LINE_DOCUMENT));
         }
 

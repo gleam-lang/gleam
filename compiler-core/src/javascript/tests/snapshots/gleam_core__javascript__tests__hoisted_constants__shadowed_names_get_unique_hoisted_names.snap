@@ -14,8 +14,8 @@ expression: "\n   pub fn main() {\n     let x = [1]\n     let x = [2]\n     x\n 
 ----- COMPILED JAVASCRIPT
 import { List$Empty$const as $List$Empty$const, prepend as listPrepend } from "../gleam.mjs";
 
-let main$let$x;
-let main$let$x$1;
+var main$let$x;
+var main$let$x$1;
 
 export function main() {
   let x = main$let$x ??= listPrepend(1, $List$Empty$const);
