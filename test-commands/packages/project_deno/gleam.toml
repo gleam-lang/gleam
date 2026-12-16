@@ -13,7 +13,4 @@ runtime = "deno"
 location = "http://localhost:8080"
 
 [dependencies]
-gleam_stdlib = "~> 0.18"
-gleam_erlang = "~> 0.23"
-
 [dev_dependencies]
