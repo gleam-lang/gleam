@@ -9,7 +9,7 @@ use gleam_core::{
     analyse::TargetSupport,
     ast::{CallArg, Statement, TypedExpr, TypedFunction},
     build::{Codegen, Compile, ErlangOutput, Mode, Options, Package, Target},
-    config::{GleamVersion, PackageConfig, SpdxLicense},
+    config::{GleamVersion, PackageConfig, Repository, SpdxLicense},
     dependency::PackageFetcher as _,
     docs::{Dependency, DependencyKind, DocContext},
     error::{FileIoCause, InvalidReadmeReason, SmallVersion, wrap},
@@ -790,6 +790,7 @@ fn metadata_config<'a>(
         source_files,
         generated_files,
         licenses: &config.licences,
+        source: source_fields(config),
         links: config
             .links
             .iter()
@@ -802,6 +803,50 @@ fn metadata_config<'a>(
     .as_erlang();
     tracing::info!(contents = ?metadata, "Generated Hex metadata.config");
     Ok(metadata)
+}
+
+fn source_fields(config: &PackageConfig) -> Vec<(&'static str, String)> {
+    let Some(repository) = &config.repository else {
+        return vec![];
+    };
+    let root = match repository {
+        Repository::BitBucket { user, repo, .. } => format!("https://bitbucket.org/{user}/{repo}"),
+        _ => repository.url(),
+    };
+    let root = root.trim_end_matches('/');
+    let Ok(url) = root.parse::<http::Uri>() else {
+        return vec![];
+    };
+
+    // Hex requires a repository root and relative, decoded tag and directory paths.
+    let valid_path = |path: &str| {
+        path.len() <= 4096
+            && !path.bytes().any(|b| b.is_ascii_control() || b == b'\\')
+            && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+    };
+    if url.scheme_str() != Some("https")
+        || url.authority().is_none_or(|a| a.as_str().contains('@'))
+        || url.query().is_some()
+        || root.len() > 2048
+        || root.contains(['%', '#'])
+        || !url.path().strip_prefix('/').is_some_and(valid_path)
+    {
+        return vec![];
+    }
+
+    let mut fields = vec![("source_url", root.to_string())];
+    if !matches!(repository, Repository::Custom { .. }) {
+        let tag = config.tag_for_version(&config.version);
+        if valid_path(&tag) {
+            fields.push(("source_ref", tag));
+        }
+    }
+    if let Some(path) = repository.path().map(|path| path.trim_end_matches('/'))
+        && valid_path(path)
+    {
+        fields.push(("source_directory", path.to_string()));
+    }
+    fields
 }
 
 fn contents_tarball(
@@ -1006,6 +1051,7 @@ pub struct ReleaseMetadata<'a> {
     source_files: &'a [Utf8PathBuf],
     generated_files: &'a [(Utf8PathBuf, String)],
     licenses: &'a Vec<SpdxLicense>,
+    source: Vec<(&'static str, String)>,
     links: Vec<(&'a str, http::Uri)>,
     requirements: Vec<ReleaseRequirement<'a>>,
     build_tools: Vec<&'a str>,
@@ -1039,7 +1085,7 @@ impl ReleaseMetadata<'_> {
 {{<<"description">>, <<"{description}"/utf8>>}}.
 {{<<"licenses">>, [{licenses}]}}.
 {{<<"build_tools">>, [{build_tools}]}}.
-{{<<"links">>, [{links}
+{source}{{<<"links">>, [{links}
 ]}}.
 {{<<"requirements">>, [{requirements}
 ]}}.
@@ -1056,6 +1102,14 @@ impl ReleaseMetadata<'_> {
                 .map(file)
                 .sorted()
                 .join(","),
+            source = self
+                .source
+                .iter()
+                .map(|(key, value)| {
+                    let value = quotes(&value.replace('"', "\\\""));
+                    format!("{{<<\"{key}\">>, {value}}}.\n")
+                })
+                .join(""),
             links = self.links.iter().map(link).join(","),
             licenses = self.licenses.iter().map(|l| quotes(l.as_ref())).join(", "),
             build_tools = self.build_tools.iter().map(|l| quotes(l)).join(", "),
@@ -1124,6 +1178,7 @@ fn release_metadata_as_erlang() {
             (src.join("whatever.erl"), "".into()),
         ],
         licenses: &licences,
+        source: vec![],
         links: vec![("homepage", homepage), ("github", github)],
         requirements: vec![
             ReleaseRequirement {
@@ -1197,6 +1252,79 @@ fn release_metadata_as_erlang() {
             erlang_consult::Term::Binary(b"rebar3".to_vec()),
         ]),
     ])));
+}
+
+#[test]
+fn repository_metadata() {
+    let config = PackageConfig {
+        version: "1.2.3".try_into().unwrap(),
+        repository: Some(Repository::GitHub {
+            user: "acme".into(),
+            repo: "project".into(),
+            tag_prefix: Some("demo-".into()),
+            path: Some("packages/demo".into()),
+        }),
+        ..PackageConfig::default()
+    };
+    let metadata = metadata_config(&config, &HashMap::new(), &[], &[]).unwrap();
+    let terms = erlang_consult::read_all(metadata.as_bytes()).unwrap();
+    for (key, value) in [
+        ("source_url", "https://github.com/acme/project"),
+        ("source_ref", "demo-v1.2.3"),
+        ("source_directory", "packages/demo"),
+    ] {
+        assert!(terms.contains(&erlang_consult::Term::Tuple(vec![
+            erlang_consult::Term::Binary(key.as_bytes().to_vec()),
+            erlang_consult::Term::Binary(value.as_bytes().to_vec()),
+        ])));
+    }
+    assert!(
+        metadata.contains(r#"{<<"Repository"/utf8>>, <<"https://github.com/acme/project"/utf8>>}"#)
+    );
+}
+
+#[test]
+fn bitbucket_repository_metadata() {
+    let config = PackageConfig {
+        repository: Some(Repository::BitBucket {
+            user: "acme".into(),
+            repo: "project".into(),
+            tag_prefix: None,
+            path: None,
+        }),
+        ..PackageConfig::default()
+    };
+    assert_eq!(
+        source_fields(&config),
+        vec![
+            ("source_url", "https://bitbucket.org/acme/project".into()),
+            ("source_ref", "v0.1.0".into()),
+        ]
+    );
+}
+
+#[test]
+fn custom_repository_metadata() {
+    let mut config = PackageConfig::default();
+    assert!(source_fields(&config).is_empty());
+    config.repository = Some(Repository::Custom {
+        url: "https://example.com/project/".into(),
+        tag_prefix: None,
+    });
+    assert_eq!(
+        source_fields(&config),
+        vec![("source_url", "https://example.com/project".into())]
+    );
+    for url in [
+        "http://example.com/project",
+        "https://example.com/project#readme",
+    ] {
+        config.repository = Some(Repository::Custom {
+            url: url.into(),
+            tag_prefix: None,
+        });
+        assert!(source_fields(&config).is_empty());
+    }
 }
 
 #[test]
