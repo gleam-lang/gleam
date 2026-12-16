@@ -44,7 +44,7 @@ pub fn command(
         // not panic.
         Ok(_) | Err(ctrlc::Error::MultipleHandlers) => (),
 
-        Err(error @ ctrlc::Error::NoSuchSignal(_)) | Err(error @ ctrlc::Error::System(_)) => {
+        Err(error @ (ctrlc::Error::NoSuchSignal(_) | ctrlc::Error::System(_))) => {
             panic!("Error setting Ctrl-C handler: {}", error)
         }
     };
