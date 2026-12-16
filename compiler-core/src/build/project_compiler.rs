@@ -393,7 +393,7 @@ where
         let package = self.paths.build_packages_package(package_name);
 
         tracing::debug!("copying_package_to_build");
-        self.io.copy_dir(&package, &package_build)?;
+        self.io.copy_directory(&package, &package_build)?;
 
         let env = vec![
             ("ERL_LIBS".to_string(), "../*/ebin".to_string()),

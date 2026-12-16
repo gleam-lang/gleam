@@ -331,7 +331,7 @@ fn unicode_path() {
         Utf8PathBuf::from(temporary_directory.path().as_os_str().to_str().unwrap());
     let working_directory = output_directory.join("🤙🫆🫎🎀🎠");
 
-    gleam_cli::fs::copy_dir(package, &working_directory).unwrap();
+    gleam_cli::fs::copy_directory(package, &working_directory).unwrap();
 
     // Reset any existing state
 

@@ -183,7 +183,7 @@ fn run_erlang_command(
     // Specify locations of Erlang applications
     let packages = paths.build_directory_for_target(Mode::Dev, Target::Erlang);
 
-    for entry in crate::fs::read_dir(packages)?.filter_map(Result::ok) {
+    for entry in crate::fs::read_directory(packages)?.filter_map(Result::ok) {
         args.push("-pa".into());
         args.push(entry.path().join("ebin").into());
     }

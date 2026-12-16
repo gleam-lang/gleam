@@ -206,7 +206,7 @@ fn hardlink_dir_copies_files_and_directories() {
     super::write(&src.join("sub").join("b.txt"), "world").unwrap();
 
     super::make_directory(&dest).unwrap();
-    super::hardlink_dir(&src, &dest).unwrap();
+    super::hardlink_directory(&src, &dest).unwrap();
 
     assert_eq!(
         std::fs::read_to_string(dest.join("a.txt")).unwrap(),
@@ -227,7 +227,7 @@ fn hardlink_dir_empty_source_creates_empty_dest() {
 
     super::make_directory(&src).unwrap();
     super::make_directory(&dest).unwrap();
-    super::hardlink_dir(&src, &dest).unwrap();
+    super::hardlink_directory(&src, &dest).unwrap();
 
     assert!(dest.exists());
     assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0);
@@ -250,7 +250,7 @@ fn hardlink_dir_skips_symlinks() {
 
     std::os::unix::fs::symlink(outside.as_std_path(), src.join("escape").as_std_path()).unwrap();
 
-    super::hardlink_dir(&src, &dest).unwrap();
+    super::hardlink_directory(&src, &dest).unwrap();
 
     assert!(dest.join("real.txt").exists());
     assert!(!dest.join("escape").exists());
@@ -344,7 +344,7 @@ fn copy_directory() {
     std::os::unix::fs::symlink(PathBuf::from("../six-target"), &source.join("six")).unwrap();
 
     // Copy the directory
-    super::copy_dir(source, &out).unwrap();
+    super::copy_directory(source, &out).unwrap();
 
     // The directories were copied
     assert!(out.join("one").is_dir());

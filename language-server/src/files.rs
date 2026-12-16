@@ -87,8 +87,8 @@ where
         self.io.copy(from, to)
     }
 
-    fn copy_dir(&self, from: &Utf8Path, to: &Utf8Path) -> Result<()> {
-        self.io.copy_dir(from, to)
+    fn copy_directory(&self, from: &Utf8Path, to: &Utf8Path) -> Result<()> {
+        self.io.copy_directory(from, to)
     }
 
     fn hardlink(&self, from: &Utf8Path, to: &Utf8Path) -> Result<()> {
@@ -112,8 +112,8 @@ impl<IO> FileSystemReader for FileSystemProxy<IO>
 where
     IO: FileSystemReader,
 {
-    fn read_dir(&self, path: &Utf8Path) -> Result<ReadDir> {
-        self.io.read_dir(path)
+    fn read_directory(&self, path: &Utf8Path) -> Result<ReadDir> {
+        self.io.read_directory(path)
     }
 
     fn read(&self, path: &Utf8Path) -> Result<String> {

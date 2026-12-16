@@ -49,7 +49,7 @@ impl FileSystemWriter for WasmFileSystem {
     fn copy(&self, _from: &Utf8Path, _to: &Utf8Path) -> Result<(), Error> {
         Ok(())
     }
-    fn copy_dir(&self, _: &Utf8Path, _: &Utf8Path) -> Result<(), Error> {
+    fn copy_directory(&self, _: &Utf8Path, _: &Utf8Path) -> Result<(), Error> {
         Ok(())
     }
 
@@ -107,9 +107,9 @@ impl FileSystemReader for WasmFileSystem {
         self.imfs.reader(path)
     }
 
-    fn read_dir(&self, path: &Utf8Path) -> Result<ReadDir> {
+    fn read_directory(&self, path: &Utf8Path) -> Result<ReadDir> {
         tracing::trace!("read_dir {:?}", path);
-        self.imfs.read_dir(path)
+        self.imfs.read_directory(path)
     }
 
     fn modification_time(&self, path: &Utf8Path) -> Result<std::time::SystemTime, Error> {

@@ -587,7 +587,7 @@ fn remove_unused_git_clones(paths: &ProjectPaths, manifest: &Manifest) -> Result
         })
         .collect();
 
-    for entry in fs::read_dir(&git_directory)?.filter_map(Result::ok) {
+    for entry in fs::read_directory(&git_directory)?.filter_map(Result::ok) {
         if !expected.contains(entry.file_name()) {
             tracing::debug!(path=%entry.path(), "removing_unused_git_clone");
             fs::delete_directory(entry.path())?;
@@ -1288,7 +1288,7 @@ fn download_git_package_to_staged_path(
     let package_path = project_paths.build_packages_package(package_name);
     fs::delete_directory(&package_path)?;
     fs::make_directory(&package_path)?;
-    fs::hardlink_dir(&subdir_source, &package_path)?;
+    fs::hardlink_directory(&subdir_source, &package_path)?;
 
     Ok(GitCheckout::Staged {
         commit,
