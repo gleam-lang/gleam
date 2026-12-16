@@ -837,6 +837,18 @@ fn module_could_not_unify12() {
 }
 
 #[test]
+fn unify_int_string() {
+    assert_module_error!(
+        r#"
+pub fn hello_world() {
+  let x: Int = "Eh?"
+  x
+}
+"#
+    );
+}
+
+#[test]
 fn module_arity_error() {
     assert_module_error!("fn go(x: List(a, b)) -> Int { 1 }");
 }
