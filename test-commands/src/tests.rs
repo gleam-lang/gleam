@@ -426,3 +426,20 @@ fn root_package_is_not_compiled_when_running_a_dependency_module() {
         .expect_err("running module with error should fail, even if previous compilation succeded");
     }
 }
+
+#[test]
+fn export_package_interface_generates_file_at_given_path() {
+    let package = package("hello_joe");
+
+    let temporary_directory = tempfile::TempDir::new().unwrap();
+    let output_file = Utf8PathBuf::from(temporary_directory.path().as_os_str().to_str().unwrap())
+        .join("output.json");
+
+    Command::Export(ExportTarget::PackageInterface {
+        output: Some(output_file.clone()),
+    })
+    .run(package)
+    .unwrap();
+
+    assert!(std::fs::exists(output_file).unwrap());
+}
