@@ -14,7 +14,7 @@ pub fn main() {
 
 
 ----- COMPILED JAVASCRIPT
-var main$let$b;
+let main$let$b;
 
 export function main() {
   let _block;

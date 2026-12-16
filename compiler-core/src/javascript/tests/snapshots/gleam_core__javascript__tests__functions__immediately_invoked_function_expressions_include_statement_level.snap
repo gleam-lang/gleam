@@ -33,7 +33,7 @@ export const Wibble$Wibble$0 = (value) => value.a;
 export const Wibble$Wibble$b = (value) => value.b;
 export const Wibble$Wibble$1 = (value) => value.b;
 
-var main$let$w;
+let main$let$w;
 
 function identity(x) {
   return x;

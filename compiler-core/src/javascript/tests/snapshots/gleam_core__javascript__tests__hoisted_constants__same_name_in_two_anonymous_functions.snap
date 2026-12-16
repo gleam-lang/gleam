@@ -20,8 +20,8 @@ expression: "\n    pub fn main() {\n      let a = fn() {\n        let x = [1, 2]
 ----- COMPILED JAVASCRIPT
 import { List$Empty$const as $List$Empty$const, prepend as listPrepend } from "../gleam.mjs";
 
-var main$let$x;
-var main$let$x$1;
+let main$let$x;
+let main$let$x$1;
 
 export function main() {
   let a = () => {

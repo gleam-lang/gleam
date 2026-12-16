@@ -13,7 +13,7 @@ pub fn go() {
 ----- COMPILED JAVASCRIPT
 import { List$Empty$const as $List$Empty$const, prepend as listPrepend } from "../gleam.mjs";
 
-var go$let$xs;
+let go$let$xs;
 
 export function go() {
   let xs = go$let$xs ??= listPrepend(

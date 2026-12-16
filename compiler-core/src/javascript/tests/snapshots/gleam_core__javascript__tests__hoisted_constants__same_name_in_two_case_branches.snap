@@ -19,8 +19,8 @@ pub fn go(x) {
 
 
 ----- COMPILED JAVASCRIPT
-var go$let$y;
-var go$let$y$1;
+let go$let$y;
+let go$let$y$1;
 
 export function go(x) {
   if (x === 1) {

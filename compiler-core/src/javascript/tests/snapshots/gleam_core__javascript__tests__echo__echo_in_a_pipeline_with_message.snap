@@ -28,7 +28,7 @@ import {
   UtfCodepoint as $UtfCodepoint,
 } from "../gleam.mjs";
 
-var main$let$_pipe;
+let main$let$_pipe;
 
 export function wibble(n) {
   return n;

@@ -30,8 +30,8 @@ export const Wibble$isWibble = (value) => value instanceof Wibble;
 export const Wibble$Wibble$0 = (value) => value[0];
 export const Wibble$Wibble$1 = (value) => value[1];
 
-var main$let$x;
-var main$let$y;
+let main$let$x;
+let main$let$y;
 
 export function main() {
   let x = main$let$x ??= [1, 2];

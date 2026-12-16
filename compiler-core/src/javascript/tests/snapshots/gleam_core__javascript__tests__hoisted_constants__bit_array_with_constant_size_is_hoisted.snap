@@ -13,7 +13,7 @@ pub fn go() {
 ----- COMPILED JAVASCRIPT
 import { toBitArray } from "../gleam.mjs";
 
-var go$let$bits;
+let go$let$bits;
 
 export function go() {
   let bits = go$let$bits ??= toBitArray([0, 1]);

@@ -38,7 +38,7 @@ export const Person$Person$1 = (value) => value.name;
 export const Person$Person$age = (value) => value.age;
 export const Person$Person$2 = (value) => value.age;
 
-var main$let$raiden;
+let main$let$raiden;
 
 export function main() {
   let given_name = "jack";

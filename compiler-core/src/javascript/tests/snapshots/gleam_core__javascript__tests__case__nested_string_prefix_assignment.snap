@@ -29,7 +29,7 @@ class Wibble extends $CustomType {
   }
 }
 
-var main$let$tmp;
+let main$let$tmp;
 
 export function main() {
   let tmp = main$let$tmp ??= new Wibble("wibble");

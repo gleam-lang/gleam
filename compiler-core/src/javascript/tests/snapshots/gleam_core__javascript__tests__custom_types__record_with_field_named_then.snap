@@ -29,7 +29,7 @@ export const Thing$isThing = (value) => value instanceof Thing;
 export const Thing$Thing$then = (value) => value.then$;
 export const Thing$Thing$0 = (value) => value.then$;
 
-var main$let$a;
+let main$let$a;
 
 export function main() {
   let a = main$let$a ??= new Thing(undefined);
