@@ -13969,23 +13969,20 @@ pub fn code_action_wrap_in_result_constructor(
         return;
     };
 
-    let exprs_to_wrap = errors
-        .into_iter()
-        .filter_map(|error| {
-            let type_::Error::CouldNotUnify {
-                location,
-                expected,
-                given,
-                ..
-            } = error
-            else {
-                return None;
-            };
+    let exprs_to_wrap = errors.into_iter().filter_map(|error| {
+        let type_::Error::CouldNotUnify {
+            location,
+            expected,
+            given,
+            ..
+        } = error
+        else {
+            return None;
+        };
 
-            gleam_core::error::can_be_wrapped_in_result_variant(expected, given)
-                .map(|constructor| (*location, constructor))
-        })
-        .collect_vec();
+        gleam_core::error::can_be_wrapped_in_result_variant(expected, given)
+            .map(|constructor| (*location, constructor))
+    });
 
     for (location, constructor) in exprs_to_wrap {
         let mut text_edits = TextEdits::new(line_numbers);
