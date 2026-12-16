@@ -133,70 +133,51 @@ pub fn reference_for_ast_node(
             ..
         })) => constructor
             .as_ref()
-            .and_then(|constructor| match &constructor.variant {
+            .map(|constructor| match &constructor.variant {
                 ValueConstructorVariant::LocalVariable {
                     location: definition_location,
                     origin,
-                } => Some(Referenced::LocalVariable {
+                } => Referenced::LocalVariable {
                     definition_location: *definition_location,
                     location: *location,
                     origin: Some(origin.clone()),
                     name: name.clone(),
-                }),
+                },
                 ValueConstructorVariant::ModuleConstant {
-                    module: def_module,
-                    name: canonical_name,
+                    module: definition_module,
+                    name: definition_name,
                     ..
                 }
                 | ValueConstructorVariant::ModuleFn {
-                    module: def_module,
-                    name: canonical_name,
+                    module: definition_module,
+                    name: definition_name,
                     ..
-                } => {
-                    // For qualified references, calculate the name location by
-                    // skipping past the module and the dot
-                    let name_location = match module {
-                        Some((_, module_location)) => {
-                            SrcSpan::new(module_location.end + 1, location.end)
-                        }
-                        None => *location,
-                    };
-                    Some(Referenced::ModuleValue {
-                        module: def_module.clone(),
-                        name: canonical_name.clone(),
-                        location: name_location,
-                        name_start: name_location.start,
-                        name_kind: Named::Function,
-                        target_kind: if module.is_some() {
-                            RenameTarget::Qualified
-                        } else {
-                            RenameTarget::Unqualified
-                        },
-                    })
                 }
-                ValueConstructorVariant::Record {
-                    module: def_module,
-                    name: canonical_name,
+                | ValueConstructorVariant::Record {
+                    module: definition_module,
+                    name: definition_name,
                     ..
                 } => {
-                    let name_location = match module {
-                        Some((_, module_location)) => {
-                            SrcSpan::new(module_location.end + 1, location.end)
-                        }
-                        None => *location,
+                    // The location of just the name part. It is computed from
+                    // the end as there might be whitespace around the `.`
+                    let name_location =
+                        SrcSpan::new(location.end - name.len() as u32, location.end);
+                    let name_kind = match constructor.variant {
+                        ValueConstructorVariant::Record { .. } => Named::CustomTypeVariant,
+                        _ => Named::Function,
                     };
-                    Some(Referenced::ModuleValue {
-                        module: def_module.clone(),
-                        name: canonical_name.clone(),
+                    let target_kind = match module {
+                        Some(_) => RenameTarget::Qualified,
+                        None => RenameTarget::Unqualified,
+                    };
+                    Referenced::ModuleValue {
+                        module: definition_module.clone(),
+                        name: definition_name.clone(),
                         location: name_location,
                         name_start: name_location.start,
-                        name_kind: Named::CustomTypeVariant,
-                        target_kind: if module.is_some() {
-                            RenameTarget::Qualified
-                        } else {
-                            RenameTarget::Unqualified
-                        },
-                    })
+                        name_kind,
+                        target_kind,
+                    }
                 }
             }),
         Located::Pattern(Pattern::Assign { location, name, .. }) => {

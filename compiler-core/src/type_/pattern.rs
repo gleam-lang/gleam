@@ -1527,8 +1527,9 @@ impl<'a, 'b> PatternTyper<'a, 'b> {
                     }
                 })?;
 
-                // Calculate the location of just the name part (after "module.")
-                let name_location = SrcSpan::new(module_location.end + 1, location.end);
+                // The location of just the name part. It is computed from the
+                // end as there might be whitespace around the `.`
+                let name_location = SrcSpan::new(location.end - name.len() as u32, location.end);
 
                 match &constructor.variant {
                     ValueConstructorVariant::LocalVariable { .. } => (),

@@ -4285,3 +4285,92 @@ pub fn main() {
         find_position_of("sizes.byte_size").under_char('b')
     );
 }
+
+#[test]
+fn rename_module_constant_in_bit_array_size_pattern_with_whitespace_around_dot() {
+    assert_rename!(
+        ("wibble", "pub const wobble = 8"),
+        "
+import wibble
+
+pub fn main() {
+  let assert <<value:size(wibble  .  wobble)>> = <<1>>
+  value
+}
+",
+        "wubble",
+        find_position_of("wobble").under_char('o')
+    );
+}
+
+#[test]
+fn rename_module_constant_from_other_usage_updates_bit_array_size_pattern_with_whitespace_around_dot()
+ {
+    assert_rename!(
+        ("wibble", "pub const wobble = 8"),
+        "
+import wibble
+
+pub fn main() {
+  let size = wibble.wobble
+  let assert <<value:size(wibble  .  wobble)>> = <<1>>
+  value + size
+}
+",
+        "wubble",
+        find_position_of("wobble")
+    );
+}
+
+#[test]
+fn rename_module_from_import_used_in_bit_array_size_pattern() {
+    assert_rename!(
+        TestProject::for_source(
+            "
+import wibble
+
+pub fn main() {
+  let assert <<value:size(wibble.wobble)>> = <<1>>
+  value
+}
+"
+        )
+        .add_module("wibble", "pub const wobble = 8"),
+        "wubble",
+        find_position_of("wibble"),
+    );
+}
+
+#[test]
+fn rename_module_from_bit_array_size_pattern_with_whitespace_around_dot() {
+    assert_rename!(
+        TestProject::for_source(
+            "
+import wibble
+
+pub fn main() {
+  let assert <<value:size(wibble  .  wobble)>> = <<1>>
+  value
+}
+"
+        )
+        .add_module("wibble", "pub const wobble = 8"),
+        "wubble",
+        find_position_of("wibble").nth_occurrence(2),
+    );
+}
+
+#[test]
+fn renaming_file_modifies_references_in_bit_array_size_pattern() {
+    assert_rename_files!(
+        ("wibble", "wobble", "pub const wubble = 8"),
+        "
+import wibble
+
+pub fn main() {
+  let assert <<value:size(wibble.wubble)>> = <<1>>
+  value
+}
+",
+    );
+}
