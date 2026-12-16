@@ -152,7 +152,7 @@ impl FileSystemWriter for InMemoryFileSystem {
         panic!("unimplemented") // TODO
     }
 
-    fn mkdir(&self, path: &Utf8Path) -> Result<(), Error> {
+    fn make_directory(&self, path: &Utf8Path) -> Result<(), Error> {
         // Traverse ancestors from parent to root.
         // Create each missing ancestor.
         for ancestor in path.ancestors() {
@@ -217,7 +217,7 @@ impl FileSystemWriter for InMemoryFileSystem {
     fn write_bytes(&self, path: &Utf8Path, content: &[u8]) -> Result<(), Error> {
         // Ensure directories exist
         if let Some(parent) = path.parent() {
-            self.mkdir(parent)?;
+            self.make_directory(parent)?;
         }
 
         let mut file = InMemoryFile::default();
@@ -564,7 +564,7 @@ fn test_in_memory_dir_walking() -> Result<(), Error> {
     imfs.write(&Utf8PathBuf::from("/a/c/d/f.txt"), "a")?;
     imfs.write(&Utf8PathBuf::from("/a/g.txt"), "a")?;
     imfs.write(&Utf8PathBuf::from("/h.txt"), "a")?;
-    imfs.mkdir(&Utf8PathBuf::from("/a/e"))?;
+    imfs.make_directory(&Utf8PathBuf::from("/a/e"))?;
 
     let mut walked_entries: Vec<String> = DirWalker::new(Utf8PathBuf::from("/a/"))
         .into_file_iter(&imfs)

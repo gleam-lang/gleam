@@ -1287,7 +1287,7 @@ fn download_git_package_to_staged_path(
 
     let package_path = project_paths.build_packages_package(package_name);
     fs::delete_directory(&package_path)?;
-    fs::mkdir(&package_path)?;
+    fs::make_directory(&package_path)?;
     fs::hardlink_dir(&subdir_source, &package_path)?;
 
     Ok(GitCheckout::Staged {
@@ -1318,7 +1318,7 @@ fn prepare_git_clone(clone_path: &Utf8Path, repo: &str, format: CloneFormat) -> 
         fs::delete_directory(clone_path)?;
     }
 
-    fs::mkdir(clone_path)?;
+    fs::make_directory(clone_path)?;
 
     let mut init = git_command(clone_path);
     let _ = init.arg("init");

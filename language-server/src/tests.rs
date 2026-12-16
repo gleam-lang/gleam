@@ -195,8 +195,8 @@ impl FileSystemReader for LanguageServerTestIO {
 }
 
 impl FileSystemWriter for LanguageServerTestIO {
-    fn mkdir(&self, path: &Utf8Path) -> Result<()> {
-        self.io.mkdir(path)
+    fn make_directory(&self, path: &Utf8Path) -> Result<()> {
+        self.io.make_directory(path)
     }
 
     fn delete_directory(&self, path: &Utf8Path) -> Result<()> {

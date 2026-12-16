@@ -131,7 +131,7 @@ pub(crate) fn erlang_shipment(paths: &ProjectPaths) -> Result<()> {
     let build = paths.build_directory_for_target(mode, target);
     let out = paths.erlang_shipment_directory();
 
-    fs::mkdir(&out)?;
+    fs::make_directory(&out)?;
 
     // Reset the directories to ensure we have a clean slate and no old code
     fs::delete_directory(&build)?;
@@ -164,7 +164,7 @@ pub(crate) fn erlang_shipment(paths: &ProjectPaths) -> Result<()> {
         let name = path.file_name().expect("Directory name");
         let build = build.join(name);
         let out = out.join(name);
-        fs::mkdir(&out)?;
+        fs::make_directory(&out)?;
 
         // Copy desired package subdirectories
         for subdirectory in ["ebin", "priv", "include"] {

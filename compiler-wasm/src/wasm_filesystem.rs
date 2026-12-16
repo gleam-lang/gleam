@@ -53,9 +53,9 @@ impl FileSystemWriter for WasmFileSystem {
         Ok(())
     }
 
-    fn mkdir(&self, path: &Utf8Path) -> Result<(), Error> {
-        tracing::trace!("mkdir {:?}", path);
-        self.imfs.mkdir(path)
+    fn make_directory(&self, path: &Utf8Path) -> Result<(), Error> {
+        tracing::trace!("make_directory {:?}", path);
+        self.imfs.make_directory(path)
     }
 
     fn hardlink(&self, _: &Utf8Path, _: &Utf8Path) -> Result<(), Error> {

@@ -208,8 +208,8 @@ impl FileSystemWriter for ProjectIO {
         copy_dir(from, to)
     }
 
-    fn mkdir(&self, path: &Utf8Path) -> Result<(), Error> {
-        mkdir(path)
+    fn make_directory(&self, path: &Utf8Path) -> Result<(), Error> {
+        make_directory(path)
     }
 
     fn hardlink(&self, from: &Utf8Path, to: &Utf8Path) -> Result<(), Error> {
@@ -631,7 +631,7 @@ pub fn create_tar_archive(outputs: Vec<OutputFile>) -> Result<Vec<u8>, Error> {
         .map_err(|error| Error::Gzip(error.to_string()))
 }
 
-pub fn mkdir(path: impl AsRef<Utf8Path>) -> Result<(), Error> {
+pub fn make_directory(path: impl AsRef<Utf8Path>) -> Result<(), Error> {
     let path = path.as_ref();
     if path.exists() {
         return Ok(());
@@ -779,7 +779,7 @@ pub fn copy_dir(from: impl AsRef<Utf8Path>, to: impl AsRef<Utf8Path>) -> Result<
         "invalid file operation: attempting to copy directory into itself"
     );
 
-    mkdir(to)?;
+    make_directory(to)?;
 
     let paths = ignore::WalkBuilder::new(from)
         .follow_links(false)
@@ -805,7 +805,7 @@ pub fn copy_dir(from: impl AsRef<Utf8Path>, to: impl AsRef<Utf8Path>) -> Result<
         if metadata.is_symlink() {
             copy_symlink(path, &target_path)?;
         } else if metadata.is_dir() {
-            mkdir(&target_path)?;
+            make_directory(&target_path)?;
             set_permissions(&target_path, metadata.permissions())?;
         } else {
             copy(path, &target_path)?;
@@ -906,7 +906,7 @@ fn hardlink_dir_recursive(
         }
 
         if file_type.is_dir() {
-            mkdir(&dest_path)?;
+            make_directory(&dest_path)?;
             hardlink_dir_recursive(base, &source_path, dest_base)?;
         } else {
             hardlink(&source_path, &dest_path)?;

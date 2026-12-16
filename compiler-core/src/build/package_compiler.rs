@@ -370,7 +370,7 @@ where
         let include_dir = self.out.join("include");
         let io = self.io.clone();
 
-        io.mkdir(&build_dir)?;
+        io.make_directory(&build_dir)?;
 
         // We don't want to copy the precompiled Erlang files of deps over, so
         // we make sure the native file copier will ignore those.

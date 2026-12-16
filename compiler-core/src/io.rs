@@ -390,7 +390,7 @@ pub trait BeamCompilerIO {
 /// Typically we use an implementation that writes to the file system,
 /// but in tests and in other places other implementations may be used.
 pub trait FileSystemWriter {
-    fn mkdir(&self, path: &Utf8Path) -> Result<(), Error>;
+    fn make_directory(&self, path: &Utf8Path) -> Result<(), Error>;
     fn write(&self, path: &Utf8Path, content: &str) -> Result<(), Error>;
     fn write_bytes(&self, path: &Utf8Path, content: &[u8]) -> Result<(), Error>;
     fn delete_directory(&self, path: &Utf8Path) -> Result<(), Error>;
