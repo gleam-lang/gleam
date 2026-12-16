@@ -490,7 +490,7 @@ fn export_package_interface_generates_file_at_given_path() {
 fn gleam_run_and_test_inside_newly_created_project() {
     let test_project = new_temporary_test_project("wibble");
 
-    Command::Run {
+    let status_code = Command::Run {
         target: None,
         runtime: None,
         module: None,
@@ -499,14 +499,16 @@ fn gleam_run_and_test_inside_newly_created_project() {
     }
     .run(test_project.path.clone())
     .expect("can run the project's entry point");
+    assert_eq!(status_code, 0);
 
-    Command::Test {
+    let status_code = Command::Test {
         target: None,
         runtime: None,
         arguments: vec![],
     }
     .run(test_project.path.clone())
     .expect("can run the project's test entry point");
+    assert_eq!(status_code, 0);
 }
 
 #[test]
@@ -605,7 +607,7 @@ fn test_deno_specific_configuration() {
     let package = package("project_deno");
 
     // Start from a known state.
-    std::fs::remove_dir_all(package.join("build")).unwrap();
+    let _ = std::fs::remove_dir_all(package.join("build"));
 
     let status_code = Command::Test {
         target: None,
