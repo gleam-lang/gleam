@@ -36,7 +36,7 @@ fn new_temporary_test_project(project_name: &'static str) -> TemporaryTestProjec
         name: Some(project_name.into()),
         template: gleam_cli::new::Template::Erlang,
         skip_readme: false,
-        skip_git: false,
+        skip_git: true,
         skip_github: false,
     })
     .run(project_path.clone())
@@ -444,7 +444,7 @@ fn root_package_is_not_compiled_when_running_a_dependency_module() {
     for target in [Target::Erlang, Target::JavaScript] {
         // We start by removing the build directory to make sure we're in a known
         // state.
-        std::fs::remove_dir_all(package.join("build")).unwrap();
+        let _ = std::fs::remove_dir_all(package.join("build"));
 
         let exit_status = Command::Run {
             target: Some(target),
