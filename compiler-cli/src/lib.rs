@@ -75,7 +75,7 @@ pub mod fs;
 mod hex;
 mod http;
 mod lsp;
-mod new;
+pub mod new;
 mod owner;
 mod panic;
 mod publish;
