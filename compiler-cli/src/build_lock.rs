@@ -20,7 +20,7 @@ impl BuildLock {
     /// Lock the build directory for the specified mode and target.
     pub fn new_target(paths: &ProjectPaths, mode: Mode, target: Target) -> Result<Self> {
         let directory = paths.build_directory();
-        crate::fs::mkdir(&directory)?;
+        crate::fs::make_directory(&directory)?;
         let target = match target {
             Target::Erlang => "erlang",
             Target::JavaScript => "javascript",
@@ -34,7 +34,7 @@ impl BuildLock {
     /// Lock the packages directory.
     pub fn new_packages(paths: &ProjectPaths) -> Result<Self> {
         let directory = paths.build_packages_directory();
-        crate::fs::mkdir(&directory)?;
+        crate::fs::make_directory(&directory)?;
         Ok(Self {
             directory,
             filename: "gleam.lock".to_string(),
@@ -51,7 +51,7 @@ impl BuildLock {
         let lock_path = self.lock_path();
         tracing::debug!(path=?lock_path, "locking_directory");
 
-        crate::fs::mkdir(&self.directory)?;
+        crate::fs::make_directory(&self.directory)?;
 
         let mut file =
             fslock::LockFile::open(lock_path.as_str()).map_err(|error| Error::FileIo {

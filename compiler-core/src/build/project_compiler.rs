@@ -275,7 +275,7 @@ where
         self.io.delete_directory(&build_path)?;
 
         // Recreate build directory with new updated version file
-        self.io.mkdir(&build_path)?;
+        self.io.make_directory(&build_path)?;
         self.io.write(&path, &fingerprint)
     }
 
@@ -476,7 +476,7 @@ where
         // Prevent Mix.Compilers.ApplicationTracer warnings
         // mix would make this if it didn't exist, but we make it anyway as
         // we need to link the compiled dependencies into there
-        self.io.mkdir(&mix_build_lib_dir)?;
+        self.io.make_directory(&mix_build_lib_dir)?;
         let deps = &package.requirements;
         for dep in deps {
             // TODO: unit test

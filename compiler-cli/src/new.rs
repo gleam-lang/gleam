@@ -249,13 +249,13 @@ impl Creator {
     }
 
     fn run(&self) -> Result<()> {
-        crate::fs::mkdir(&self.root)?;
-        crate::fs::mkdir(&self.src)?;
-        crate::fs::mkdir(&self.test)?;
+        crate::fs::make_directory(&self.root)?;
+        crate::fs::make_directory(&self.src)?;
+        crate::fs::make_directory(&self.test)?;
 
         if !self.options.skip_git && !self.options.skip_github {
-            crate::fs::mkdir(&self.github)?;
-            crate::fs::mkdir(&self.workflows)?;
+            crate::fs::make_directory(&self.github)?;
+            crate::fs::make_directory(&self.workflows)?;
         }
 
         if !self.options.skip_git {

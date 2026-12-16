@@ -44,7 +44,7 @@ fn git_init_already_in_git() {
         .expect("Non Utf-8 Path")
         .join("subproject");
     let git = sub.join(".git");
-    crate::fs::mkdir(&sub).unwrap();
+    crate::fs::make_directory(&sub).unwrap();
     assert!(!git.exists());
     super::git_init(&sub).unwrap();
     assert!(!git.exists());
@@ -200,12 +200,12 @@ fn hardlink_dir_copies_files_and_directories() {
     let src = base.join("src");
     let dest = base.join("dest");
 
-    super::mkdir(&src).unwrap();
-    super::mkdir(&src.join("sub")).unwrap();
+    super::make_directory(&src).unwrap();
+    super::make_directory(&src.join("sub")).unwrap();
     super::write(&src.join("a.txt"), "hello").unwrap();
     super::write(&src.join("sub").join("b.txt"), "world").unwrap();
 
-    super::mkdir(&dest).unwrap();
+    super::make_directory(&dest).unwrap();
     super::hardlink_dir(&src, &dest).unwrap();
 
     assert_eq!(
@@ -225,8 +225,8 @@ fn hardlink_dir_empty_source_creates_empty_dest() {
     let src = base.join("src");
     let dest = base.join("dest");
 
-    super::mkdir(&src).unwrap();
-    super::mkdir(&dest).unwrap();
+    super::make_directory(&src).unwrap();
+    super::make_directory(&dest).unwrap();
     super::hardlink_dir(&src, &dest).unwrap();
 
     assert!(dest.exists());
@@ -242,9 +242,9 @@ fn hardlink_dir_skips_symlinks() {
     let dest = base.join("dest");
     let outside = base.join("outside");
 
-    super::mkdir(&src).unwrap();
-    super::mkdir(&dest).unwrap();
-    super::mkdir(&outside).unwrap();
+    super::make_directory(&src).unwrap();
+    super::make_directory(&dest).unwrap();
+    super::make_directory(&outside).unwrap();
     super::write(&src.join("real.txt"), "kept").unwrap();
     super::write(&outside.join("secret.txt"), "stolen").unwrap();
 
@@ -311,7 +311,7 @@ fn copy_directory() {
     let root = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
 
     let source = root.join("source");
-    super::mkdir(&source).unwrap();
+    super::make_directory(&source).unwrap();
     let out = root.join("destination");
 
     // root/
@@ -325,9 +325,9 @@ fn copy_directory() {
     // four-target
     // five-target/
 
-    super::mkdir(source.join("one")).unwrap();
-    super::mkdir(source.join("one/one")).unwrap();
-    super::mkdir(source.join("two")).unwrap();
+    super::make_directory(source.join("one")).unwrap();
+    super::make_directory(source.join("one/one")).unwrap();
+    super::make_directory(source.join("two")).unwrap();
     super::write(&source.join("one/one/one.txt"), "111").unwrap();
     super::write(&source.join("two/two.txt"), "22").unwrap();
     super::write(&source.join("three"), "3").unwrap();
@@ -338,7 +338,7 @@ fn copy_directory() {
 
     // Symlink to a directory
     std::os::unix::fs::symlink(PathBuf::from("../five-target"), &source.join("five")).unwrap();
-    super::mkdir(&root.join("five-target")).unwrap();
+    super::make_directory(&root.join("five-target")).unwrap();
 
     // Dangling symlink
     std::os::unix::fs::symlink(PathBuf::from("../six-target"), &source.join("six")).unwrap();

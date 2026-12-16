@@ -67,8 +67,8 @@ impl<IO> FileSystemWriter for FileSystemProxy<IO>
 where
     IO: FileSystemWriter,
 {
-    fn mkdir(&self, path: &Utf8Path) -> Result<()> {
-        self.io.mkdir(path)
+    fn make_directory(&self, path: &Utf8Path) -> Result<()> {
+        self.io.make_directory(path)
     }
 
     fn write(&self, path: &Utf8Path, content: &str) -> Result<()> {
