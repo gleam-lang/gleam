@@ -5,6 +5,48 @@ use camino::Utf8PathBuf;
 use gleam_cli::{Command, CompilePackage, Docs, ExportTarget, fs};
 use gleam_core::build::Target;
 use std::{collections::HashMap, process};
+use tempfile::TempDir;
+
+struct TemporaryTestProject {
+    /// The temporary directory where the project directory is created.
+    ///
+    /// expect dead code: This field is never read we only carry it around so
+    /// that we can defer its dropping after the test is over. Otherwise the
+    /// temporary directory where the test project lives would be deleted before
+    /// we're done with the test!
+    #[expect(dead_code)]
+    directory: TempDir,
+
+    /// The path to the project directory.
+    path: Utf8PathBuf,
+}
+
+/// This runs the `gleam new` command in a temporary directory with the given
+/// name.
+/// The temporary directory is automatically cleaned up once the returned
+/// `TemporaryTestProject` goes out of scope.
+fn new_temporary_test_project(project_name: &'static str) -> TemporaryTestProject {
+    let temporary_directory = tempfile::TempDir::new().unwrap();
+    let temporary_directory_path =
+        Utf8PathBuf::from(temporary_directory.path().as_os_str().to_str().unwrap());
+    let project_path = temporary_directory_path.join(project_name);
+
+    Command::New(gleam_cli::NewOptions {
+        project_root: project_path.to_string(),
+        name: Some(project_name.into()),
+        template: gleam_cli::new::Template::Erlang,
+        skip_readme: false,
+        skip_git: false,
+        skip_github: false,
+    })
+    .run(project_path.clone())
+    .expect("can create a new project");
+
+    TemporaryTestProject {
+        directory: temporary_directory,
+        path: project_path,
+    }
+}
 
 fn package(package: &str) -> Utf8PathBuf {
     let path = std::env::current_dir()
@@ -442,4 +484,118 @@ fn export_package_interface_generates_file_at_given_path() {
     .unwrap();
 
     assert!(std::fs::exists(output_file).unwrap());
+}
+
+#[test]
+fn gleam_run_and_test_inside_newly_created_project() {
+    let test_project = new_temporary_test_project("wibble");
+
+    Command::Run {
+        target: None,
+        runtime: None,
+        module: None,
+        no_print_progress: true,
+        arguments: vec![],
+    }
+    .run(test_project.path.clone())
+    .expect("can run the project's entry point");
+
+    Command::Test {
+        target: None,
+        runtime: None,
+        arguments: vec![],
+    }
+    .run(test_project.path.clone())
+    .expect("can run the project's test entry point");
+}
+
+#[test]
+fn gleam_docs_build() {
+    let test_project = new_temporary_test_project("wibble");
+
+    Command::Docs(Docs::Build {
+        open: false,
+        target: None,
+    })
+    .run(test_project.path.clone())
+    .expect("can build docs");
+
+    let all_files = list_all_files_in_alphabetical_order(
+        test_project
+            .path
+            .join("build/dev/docs/wibble")
+            .into_std_path_buf(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        all_files,
+        vec![
+            "/css/atom-one-dark.min.css",
+            "/css/atom-one-light.min.css",
+            "/css/index.css",
+            "/fonts/karla-v23-bold-latin-ext.woff2",
+            "/fonts/karla-v23-bold-latin.woff2",
+            "/fonts/karla-v23-regular-latin-ext.woff2",
+            "/fonts/karla-v23-regular-latin.woff2",
+            "/fonts/ubuntu-mono-v15-regular-box.woff2",
+            "/fonts/ubuntu-mono-v15-regular-cyrillic-ext.woff2",
+            "/fonts/ubuntu-mono-v15-regular-cyrillic.woff2",
+            "/fonts/ubuntu-mono-v15-regular-greek-ext.woff2",
+            "/fonts/ubuntu-mono-v15-regular-greek.woff2",
+            "/fonts/ubuntu-mono-v15-regular-latin-ext.woff2",
+            "/fonts/ubuntu-mono-v15-regular-latin.woff2",
+            "/index.html",
+            "/js/highlight.min.js",
+            "/js/highlightjs-elixir.min.js",
+            "/js/highlightjs-erlang.min.js",
+            "/js/highlightjs-gleam.js",
+            "/js/highlightjs-javascript.min.js",
+            "/js/highlightjs-typescript.min.js",
+            "/js/index.js",
+            "/js/lunr.min.js",
+            "/package-interface.json",
+            "/search-data.json",
+            "/wibble.html"
+        ]
+    )
+}
+
+/// Returns a vec with the names of all files in the given directory and its
+/// subdirectories.
+/// The name of the file will be relative to the given directory.
+/// Files are always listed in alphabetical order, so you can rely on this
+/// producing the same output every time.
+///
+/// This replaces Windows style path separators '\' with '/'.
+///
+fn list_all_files_in_alphabetical_order(
+    base_directory: std::path::PathBuf,
+) -> std::io::Result<Vec<String>> {
+    let base_directory_prefix = base_directory.clone().into_string().unwrap();
+
+    let mut files = vec![];
+    let mut entries_to_explore = vec![base_directory];
+
+    while let Some(entry) = entries_to_explore.pop() {
+        if entry.is_dir() {
+            for sub_entry in std::fs::read_dir(entry)? {
+                let sub_entry = sub_entry?;
+                entries_to_explore.push(sub_entry.path());
+            }
+        } else {
+            files.push(
+                entry
+                    .to_str()
+                    .unwrap()
+                    .trim_prefix(&base_directory_prefix)
+                    // We replace windows style separators to "/"
+                    .replace("\\", "/")
+                    .to_string(),
+            )
+        }
+    }
+
+    files.sort();
+    Ok(files)
 }
