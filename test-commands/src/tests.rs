@@ -599,3 +599,21 @@ fn list_all_files_in_alphabetical_order(
     files.sort();
     Ok(files)
 }
+
+#[test]
+fn test_deno_specific_configuration() {
+    let package = package("project_deno");
+
+    // Start from a known state.
+    std::fs::remove_dir_all(package.join("build")).unwrap();
+
+    let status_code = Command::Test {
+        target: None,
+        runtime: None,
+        arguments: vec![],
+    }
+    .run(package)
+    .unwrap();
+
+    assert_eq!(status_code, 0);
+}

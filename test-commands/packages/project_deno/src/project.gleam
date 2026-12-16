@@ -15,9 +15,5 @@ pub type Location {
   )
 }
 
-pub fn main() {
-  location()
-}
-
 @external(javascript, "./project_ffi.mjs", "location")
-fn location() -> Location
+pub fn location() -> Location
