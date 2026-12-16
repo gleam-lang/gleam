@@ -13987,10 +13987,6 @@ pub fn code_action_wrap_in_result_constructor(
         })
         .collect_vec();
 
-    if exprs_to_wrap.is_empty() {
-        return;
-    }
-
     for (location, constructor) in exprs_to_wrap {
         let mut text_edits = TextEdits::new(line_numbers);
 
@@ -13999,10 +13995,12 @@ pub fn code_action_wrap_in_result_constructor(
             continue;
         }
 
-        let expr_src = module
+        let Some(expr_src) = module
             .code
             .get(location.start as usize..location.end as usize)
-            .expect("Location must be valid");
+        else {
+            continue;
+        };
 
         text_edits.replace(location, format!("{constructor}({expr_src})"));
 
