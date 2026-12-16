@@ -33,13 +33,15 @@ use crate::{beam_compiler::BeamCompilerInstance, dependencies, lsp::LspLocker};
 
 /// Return the current directory as a UTF-8 Path
 pub fn get_current_directory() -> Result<Utf8PathBuf, Error> {
-    let curr_dir = std::env::current_dir().map_err(|error| Error::FileIo {
+    let current_directory = std::env::current_dir().map_err(|error| Error::FileIo {
         kind: FileKind::Directory,
         action: FileIoAction::Open,
         path: ".".into(),
         cause: FileIoCause::std_io(error),
     })?;
-    Utf8PathBuf::from_path_buf(curr_dir.clone()).map_err(|_| Error::NonUtf8Path { path: curr_dir })
+    Utf8PathBuf::from_path_buf(current_directory.clone()).map_err(|_| Error::NonUtf8Path {
+        path: current_directory,
+    })
 }
 
 // Return the first directory with a gleam.toml as a UTF-8 Path
@@ -137,8 +139,8 @@ impl FileSystemReader for ProjectIO {
         reader(path)
     }
 
-    fn read_dir(&self, path: &Utf8Path) -> Result<ReadDir> {
-        read_dir(path).map(|entries| {
+    fn read_directory(&self, path: &Utf8Path) -> Result<ReadDir> {
+        read_directory(path).map(|entries| {
             entries
                 .map(|result| result.map(|entry| DirEntry::from_path(entry.path())))
                 .collect()
@@ -204,8 +206,8 @@ impl FileSystemWriter for ProjectIO {
         copy(from, to)
     }
 
-    fn copy_dir(&self, from: &Utf8Path, to: &Utf8Path) -> Result<()> {
-        copy_dir(from, to)
+    fn copy_directory(&self, from: &Utf8Path, to: &Utf8Path) -> Result<()> {
+        copy_directory(from, to)
     }
 
     fn make_directory(&self, path: &Utf8Path) -> Result<(), Error> {
@@ -320,17 +322,17 @@ impl DownloadDependencies for ProjectIO {
     }
 }
 
-pub fn delete_directory(dir: &Utf8Path) -> Result<(), Error> {
-    tracing::debug!(path=?dir, "deleting_directory");
-    if dir.exists() {
-        std::fs::remove_dir_all(dir).map_err(|error| Error::FileIo {
+pub fn delete_directory(path: &Utf8Path) -> Result<(), Error> {
+    tracing::debug!(path=?path, "deleting_directory");
+    if path.exists() {
+        std::fs::remove_dir_all(path).map_err(|error| Error::FileIo {
             action: FileIoAction::Delete,
             kind: FileKind::Directory,
-            path: dir.to_path_buf(),
+            path: path.to_path_buf(),
             cause: FileIoCause::std_io(error),
         })?;
     } else {
-        tracing::debug!(path=?dir, "directory_did_not_exist_for_deletion");
+        tracing::debug!(path=?path, "directory_did_not_exist_for_deletion");
     }
     Ok(())
 }
@@ -489,7 +491,7 @@ pub fn write_to_open_file(
 
 static IS_GLEAM_PATH_PATTERN: OnceLock<Regex> = OnceLock::new();
 
-fn is_gleam_path(path: &Utf8Path, dir: impl AsRef<Utf8Path>) -> bool {
+fn is_gleam_path(path: &Utf8Path, directory: impl AsRef<Utf8Path>) -> bool {
     IS_GLEAM_PATH_PATTERN
         .get_or_init(|| {
             Regex::new(&format!(
@@ -500,13 +502,13 @@ fn is_gleam_path(path: &Utf8Path, dir: impl AsRef<Utf8Path>) -> bool {
             .expect("is_gleam_path() RE regex")
         })
         .is_match(
-            path.strip_prefix(dir.as_ref())
+            path.strip_prefix(directory.as_ref())
                 .expect("is_gleam_path(): strip_prefix")
                 .as_str(),
         )
 }
 
-fn is_gleam_build_dir(e: &ignore::DirEntry) -> bool {
+fn is_gleam_build_directory(e: &ignore::DirEntry) -> bool {
     if !e.path().is_dir() || !e.path().ends_with("build") {
         return false;
     }
@@ -522,11 +524,11 @@ fn is_gleam_build_dir(e: &ignore::DirEntry) -> bool {
 /// except for those in the `build/` directory. Excludes any Gleam files within
 /// invalid module paths, for example if they or a folder they're in contain a
 /// dot or a hyphen within their names.
-pub fn gleam_files(dir: &Utf8Path) -> impl Iterator<Item = Utf8PathBuf> + '_ {
-    ignore::WalkBuilder::new(dir)
+pub fn gleam_files(directory: &Utf8Path) -> impl Iterator<Item = Utf8PathBuf> + '_ {
+    ignore::WalkBuilder::new(directory)
         .follow_links(true)
         .standard_filters(false)
-        .filter_entry(|entry| !is_gleam_build_dir(entry))
+        .filter_entry(|entry| !is_gleam_build_directory(entry))
         .build()
         .filter_map(Result::ok)
         .filter(|entry| {
@@ -537,16 +539,16 @@ pub fn gleam_files(dir: &Utf8Path) -> impl Iterator<Item = Utf8PathBuf> + '_ {
         })
         .map(ignore::DirEntry::into_path)
         .map(|path| Utf8PathBuf::from_path_buf(path).expect("Non Utf-8 Path"))
-        .filter(move |d| is_gleam_path(d, dir))
+        .filter(move |d| is_gleam_path(d, directory))
 }
 
 /// Walks through all native files in the directory, such as `.mjs` and `.erl`,
 /// even if ignored.
-pub fn native_files(dir: &Utf8Path) -> impl Iterator<Item = Utf8PathBuf> + '_ {
-    ignore::WalkBuilder::new(dir)
+pub fn native_files(directory: &Utf8Path) -> impl Iterator<Item = Utf8PathBuf> + '_ {
+    ignore::WalkBuilder::new(directory)
         .follow_links(true)
         .standard_filters(false)
-        .filter_entry(|entry| !is_gleam_build_dir(entry))
+        .filter_entry(|entry| !is_gleam_build_directory(entry))
         .build()
         .filter_map(Result::ok)
         .filter(|entry| {
@@ -564,8 +566,8 @@ pub fn native_files(dir: &Utf8Path) -> impl Iterator<Item = Utf8PathBuf> + '_ {
 }
 
 /// Walks through all files in the directory, even if ignored.
-pub fn priv_directory_files(dir: &Utf8Path) -> impl Iterator<Item = Utf8PathBuf> + '_ {
-    ignore::WalkBuilder::new(dir)
+pub fn priv_directory_files(directory: &Utf8Path) -> impl Iterator<Item = Utf8PathBuf> + '_ {
+    ignore::WalkBuilder::new(directory)
         .follow_links(true)
         .standard_filters(false)
         .build()
@@ -581,8 +583,8 @@ pub fn priv_directory_files(dir: &Utf8Path) -> impl Iterator<Item = Utf8PathBuf>
 }
 
 /// Walks through all `.erl` and `.hrl` files in the directory, even if ignored.
-pub fn erlang_files(dir: &Utf8Path) -> impl Iterator<Item = Utf8PathBuf> + '_ {
-    ignore::WalkBuilder::new(dir)
+pub fn erlang_files(directory: &Utf8Path) -> impl Iterator<Item = Utf8PathBuf> + '_ {
+    ignore::WalkBuilder::new(directory)
         .follow_links(true)
         .standard_filters(false)
         .build()
@@ -647,7 +649,7 @@ pub fn make_directory(path: impl AsRef<Utf8Path>) -> Result<(), Error> {
     })
 }
 
-pub fn read_dir(path: impl AsRef<Utf8Path> + Debug) -> Result<ReadDirUtf8, Error> {
+pub fn read_directory(path: impl AsRef<Utf8Path> + Debug) -> Result<ReadDirUtf8, Error> {
     tracing::debug!(path=?path,"reading_directory");
 
     Utf8Path::read_dir_utf8(path.as_ref()).map_err(|error| Error::FileIo {
@@ -661,7 +663,7 @@ pub fn read_dir(path: impl AsRef<Utf8Path> + Debug) -> Result<ReadDirUtf8, Error
 pub fn module_caches_paths(
     path: impl AsRef<Utf8Path> + Debug,
 ) -> Result<impl Iterator<Item = Utf8PathBuf>, Error> {
-    Ok(read_dir(path)?
+    Ok(read_directory(path)?
         .filter_map(Result::ok)
         .map(|f| f.into_path())
         .filter(|p| p.extension() == Some("cache")))
@@ -763,7 +765,7 @@ pub fn copy(path: impl AsRef<Utf8Path>, to: impl AsRef<Utf8Path>) -> Result<(), 
 /// the check that prevents copying a directory into itself. This would not
 /// be desireable.
 ///
-pub fn copy_dir(from: impl AsRef<Utf8Path>, to: impl AsRef<Utf8Path>) -> Result<(), Error> {
+pub fn copy_directory(from: impl AsRef<Utf8Path>, to: impl AsRef<Utf8Path>) -> Result<(), Error> {
     let from = from.as_ref();
     let to = to.as_ref();
 
@@ -856,15 +858,15 @@ pub fn hardlink(from: impl AsRef<Utf8Path>, to: impl AsRef<Utf8Path>) -> Result<
 }
 
 /// Recursively hardlinks all files from one directory into another.
-pub fn hardlink_dir(
+pub fn hardlink_directory(
     from: impl AsRef<Utf8Path> + Debug,
     to: impl AsRef<Utf8Path> + Debug,
 ) -> Result<(), Error> {
     tracing::debug!(from=?from, to=?to, "hardlinking_directory");
-    hardlink_dir_recursive(from.as_ref(), from.as_ref(), to.as_ref())
+    hardlink_directory_recursive(from.as_ref(), from.as_ref(), to.as_ref())
 }
 
-fn hardlink_dir_recursive(
+fn hardlink_directory_recursive(
     base: &Utf8Path,
     current: &Utf8Path,
     dest_base: &Utf8Path,
@@ -885,7 +887,7 @@ fn hardlink_dir_recursive(
         })?;
 
         let source_path =
-            Utf8PathBuf::from_path_buf(entry.path()).expect("Non-UTF8 path in hardlink_dir");
+            Utf8PathBuf::from_path_buf(entry.path()).expect("Non-UTF8 path in hardlink_directory");
 
         let relative = source_path
             .strip_prefix(base)
@@ -901,13 +903,13 @@ fn hardlink_dir_recursive(
 
         // Skip symlinks to prevent path traversal outside the source tree
         if file_type.is_symlink() {
-            tracing::trace!(path=?source_path, "skipping_symlink_in_hardlink_dir");
+            tracing::trace!(path=?source_path, "skipping_symlink_in_hardlink_directory");
             continue;
         }
 
         if file_type.is_dir() {
             make_directory(&dest_path)?;
-            hardlink_dir_recursive(base, &source_path, dest_base)?;
+            hardlink_directory_recursive(base, &source_path, dest_base)?;
         } else {
             hardlink(&source_path, &dest_path)?;
         }

@@ -148,7 +148,7 @@ impl FileSystemWriter for InMemoryFileSystem {
         self.write_bytes(to, &self.read_bytes(from)?)
     }
 
-    fn copy_dir(&self, _: &Utf8Path, _: &Utf8Path) -> Result<(), Error> {
+    fn copy_directory(&self, _: &Utf8Path, _: &Utf8Path) -> Result<(), Error> {
         panic!("unimplemented") // TODO
     }
 
@@ -299,7 +299,7 @@ impl FileSystemReader for InMemoryFileSystem {
         Ok(WrappedReader::new(path, Box::new(io::Cursor::new(bytes))))
     }
 
-    fn read_dir(&self, path: &Utf8Path) -> Result<ReadDir> {
+    fn read_directory(&self, path: &Utf8Path) -> Result<ReadDir> {
         let read_dir = ReadDir::from_iter(
             self.files
                 .deref()

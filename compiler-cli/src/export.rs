@@ -54,7 +54,7 @@ pub fn escript(paths: &ProjectPaths) -> Result<()> {
     // Create the zip archive for the code
     let mut zip = ZipArchive::new(Cursor::new(Vec::new()));
 
-    for entry in fs::read_dir(&build)?.filter_map(Result::ok) {
+    for entry in fs::read_directory(&build)?.filter_map(Result::ok) {
         let ebin = entry.path().join("ebin");
 
         // We want the ebin code directories for each package
@@ -62,7 +62,7 @@ pub fn escript(paths: &ProjectPaths) -> Result<()> {
             continue;
         }
 
-        for entry in fs::read_dir(&ebin)?.filter_map(Result::ok) {
+        for entry in fs::read_directory(&ebin)?.filter_map(Result::ok) {
             let path = entry.path();
             let extension = path.extension().unwrap_or_default();
 
@@ -153,7 +153,7 @@ pub(crate) fn erlang_shipment(paths: &ProjectPaths) -> Result<()> {
         crate::build::download_dependencies(paths, crate::cli::Reporter::new())?,
     )?;
 
-    for entry in fs::read_dir(&build)?.filter_map(Result::ok) {
+    for entry in fs::read_directory(&build)?.filter_map(Result::ok) {
         let path = entry.path();
 
         // We are only interested in package directories
@@ -172,7 +172,7 @@ pub(crate) fn erlang_shipment(paths: &ProjectPaths) -> Result<()> {
             if source.is_dir() {
                 let source = fs::canonicalise(&source)?;
                 let out = out.join(subdirectory);
-                fs::copy_dir(source, &out)?;
+                fs::copy_directory(source, &out)?;
             }
         }
     }
