@@ -774,7 +774,7 @@ fn metadata_config<'a>(
         source_files,
         generated_files,
         licenses: &config.licences,
-        source: source_fields(config),
+        source: ReleaseSource::from_config(config),
         links: config
             .links
             .iter()
@@ -787,50 +787,6 @@ fn metadata_config<'a>(
     .as_erlang();
     tracing::info!(contents = ?metadata, "Generated Hex metadata.config");
     Ok(metadata)
-}
-
-fn source_fields(config: &PackageConfig) -> Vec<(&'static str, String)> {
-    let Some(repository) = &config.repository else {
-        return vec![];
-    };
-    let root = match repository {
-        Repository::BitBucket { user, repo, .. } => format!("https://bitbucket.org/{user}/{repo}"),
-        _ => repository.url(),
-    };
-    let root = root.trim_end_matches('/');
-    let Ok(url) = root.parse::<http::Uri>() else {
-        return vec![];
-    };
-
-    // Hex requires a repository root and relative, decoded tag and directory paths.
-    let valid_path = |path: &str| {
-        path.len() <= 4096
-            && !path.bytes().any(|b| b.is_ascii_control() || b == b'\\')
-            && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
-    };
-    if url.scheme_str() != Some("https")
-        || url.authority().is_none_or(|a| a.as_str().contains('@'))
-        || url.query().is_some()
-        || root.len() > 2048
-        || root.contains(['%', '#'])
-        || !url.path().strip_prefix('/').is_some_and(valid_path)
-    {
-        return vec![];
-    }
-
-    let mut fields = vec![("source_url", root.to_string())];
-    if !matches!(repository, Repository::Custom { .. }) {
-        let tag = config.tag_for_version(&config.version);
-        if valid_path(&tag) {
-            fields.push(("source_ref", tag));
-        }
-    }
-    if let Some(path) = repository.path().map(|path| path.trim_end_matches('/'))
-        && valid_path(path)
-    {
-        fields.push(("source_directory", path.to_string()));
-    }
-    fields
 }
 
 fn contents_tarball(
@@ -1035,7 +991,7 @@ pub struct ReleaseMetadata<'a> {
     source_files: &'a [Utf8PathBuf],
     generated_files: &'a [(Utf8PathBuf, String)],
     licenses: &'a Vec<SpdxLicense>,
-    source: Vec<(&'static str, String)>,
+    source: Option<ReleaseSource<'a>>,
     links: Vec<(&'a str, http::Uri)>,
     requirements: Vec<ReleaseRequirement<'a>>,
     build_tools: Vec<&'a str>,
@@ -1088,12 +1044,9 @@ impl ReleaseMetadata<'_> {
                 .join(","),
             source = self
                 .source
-                .iter()
-                .map(|(key, value)| {
-                    let value = quotes(&value.replace('"', "\\\""));
-                    format!("{{<<\"{key}\">>, {value}}}.\n")
-                })
-                .join(""),
+                .as_ref()
+                .map(ReleaseSource::as_erlang)
+                .unwrap_or_default(),
             links = self.links.iter().map(link).join(","),
             licenses = self.licenses.iter().map(|l| quotes(l.as_ref())).join(", "),
             build_tools = self.build_tools.iter().map(|l| quotes(l)).join(", "),
@@ -1103,6 +1056,72 @@ impl ReleaseMetadata<'_> {
                 .map(ReleaseRequirement::as_erlang)
                 .join(",")
         )
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ReleaseSource<'a> {
+    url: String,
+    revision: Option<String>,
+    directory: Option<&'a str>,
+}
+
+impl<'a> ReleaseSource<'a> {
+    fn from_config(config: &'a PackageConfig) -> Option<Self> {
+        let repository = config.repository.as_ref()?;
+        let root = match repository {
+            Repository::BitBucket { user, repo, .. } => {
+                format!("https://bitbucket.org/{user}/{repo}")
+            }
+            _ => repository.url(),
+        };
+        let root = root.trim_end_matches('/');
+        let url = root.parse::<http::Uri>().ok()?;
+
+        // Hex requires a repository root and relative, decoded tag and directory paths.
+        let valid_path = |path: &str| {
+            path.len() <= 4096
+                && !path.bytes().any(|b| b.is_ascii_control() || b == b'\\')
+                && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+        };
+        if url.scheme_str() != Some("https")
+            || url.authority().is_none_or(|a| a.as_str().contains('@'))
+            || url.query().is_some()
+            || root.len() > 2048
+            || root.contains(['%', '#'])
+            || !url.path().strip_prefix('/').is_some_and(valid_path)
+        {
+            return None;
+        }
+
+        let revision = (!matches!(repository, Repository::Custom { .. }))
+            .then(|| config.tag_for_version(&config.version))
+            .filter(|tag| valid_path(tag));
+        let directory = repository
+            .path()
+            .map(|path| path.trim_end_matches('/'))
+            .filter(|path| valid_path(path));
+        Some(Self {
+            url: root.to_string(),
+            revision,
+            directory,
+        })
+    }
+
+    fn as_erlang(&self) -> String {
+        fn field(key: &str, value: &str) -> String {
+            let value = quotes(&value.replace('"', "\\\""));
+            format!("{{<<\"{key}\">>, {value}}}.\n")
+        }
+
+        let mut source = field("source_url", &self.url);
+        if let Some(revision) = &self.revision {
+            source.push_str(&field("source_ref", revision));
+        }
+        if let Some(directory) = self.directory {
+            source.push_str(&field("source_directory", directory));
+        }
+        source
     }
 }
 
@@ -1162,7 +1181,7 @@ fn release_metadata_as_erlang() {
             (src.join("whatever.erl"), "".into()),
         ],
         licenses: &licences,
-        source: vec![],
+        source: None,
         links: vec![("homepage", homepage), ("github", github)],
         requirements: vec![
             ReleaseRequirement {
@@ -1278,26 +1297,24 @@ fn bitbucket_repository_metadata() {
         }),
         ..PackageConfig::default()
     };
-    assert_eq!(
-        source_fields(&config),
-        vec![
-            ("source_url", "https://bitbucket.org/acme/project".into()),
-            ("source_ref", "v0.1.0".into()),
-        ]
-    );
+    let source = ReleaseSource::from_config(&config).unwrap();
+    assert_eq!(source.url, "https://bitbucket.org/acme/project");
+    assert_eq!(source.revision.as_deref(), Some("v0.1.0"));
+    assert_eq!(source.directory, None);
 }
 
 #[test]
 fn custom_repository_metadata() {
     let mut config = PackageConfig::default();
-    assert!(source_fields(&config).is_empty());
+    assert!(ReleaseSource::from_config(&config).is_none());
     config.repository = Some(Repository::Custom {
         url: "https://example.com/project/".into(),
         tag_prefix: None,
     });
+    let source = ReleaseSource::from_config(&config).unwrap();
     assert_eq!(
-        source_fields(&config),
-        vec![("source_url", "https://example.com/project".into())]
+        source.as_erlang(),
+        "{<<\"source_url\">>, <<\"https://example.com/project\"/utf8>>}.\n"
     );
     for url in [
         "http://example.com/project",
@@ -1307,7 +1324,7 @@ fn custom_repository_metadata() {
             url: url.into(),
             tag_prefix: None,
         });
-        assert!(source_fields(&config).is_empty());
+        assert!(ReleaseSource::from_config(&config).is_none());
     }
 }
 
