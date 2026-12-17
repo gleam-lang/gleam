@@ -12,6 +12,11 @@
 - The output of `gleam audit` now ends with a newline.
   ([Louis Pilfold](https://github.com/lpil))
 
+- Fixed a bug where the build tool did not verify that the package name and
+  repository name in signed Hex registry payloads matched the requested package
+  and repository.
+  ([John Downey](https://github.com/jtdowney))
+
 ## v1.20.0-rc3 - 2026-12-29
 
 ### Bug fixes

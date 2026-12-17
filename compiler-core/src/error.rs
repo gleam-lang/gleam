@@ -657,6 +657,8 @@ impl Error {
             | hexpm::ApiError::UnexpectedResponse(_, _)
             | hexpm::ApiError::InvalidPackageNameFormat(_)
             | hexpm::ApiError::IncorrectPayloadSignature
+            | hexpm::ApiError::IncorrectPackageName { .. }
+            | hexpm::ApiError::IncorrectRepositoryName { .. }
             | hexpm::ApiError::InvalidProtobuf(_)
             | hexpm::ApiError::InvalidVersionFormat(_)
             | hexpm::ApiError::NotFound
