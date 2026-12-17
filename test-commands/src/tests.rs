@@ -322,6 +322,7 @@ fn publish_v0_package() {
 
     let error = Command::Publish {
         replace: false,
+        wait: false,
         yes: true,
     }
     .run(package)

@@ -14,7 +14,6 @@ use gleam_core::{
     config::{DocsPage, PackageConfig},
     docs::{Dependency, DependencyKind, DocContext},
     error::Error,
-    hex,
     io::HttpClient as _,
     manifest::ManifestPackageSource,
     paths::ProjectPaths,
@@ -182,13 +181,9 @@ pub(crate) fn build_documentation(
     Ok(outputs)
 }
 
-pub fn publish(paths: &ProjectPaths) -> Result<()> {
+pub fn publish(paths: &ProjectPaths, wait: bool) -> Result<()> {
     let config = crate::config::root_config(paths)?;
-    let http = HttpClient::new();
     let runtime = tokio::runtime::Runtime::new().expect("Unable to start Tokio async runtime");
-    let hex_config = hexpm::Config::new();
-    let credentials = crate::hex::HexAuthentication::new(&runtime, &http, hex_config.clone())
-        .get_or_create_api_credentials()?;
 
     // Reset the build directory so we know the state of the project
     crate::fs::delete_directory(&paths.build_directory_for_target(Mode::Prod, config.target))?;
@@ -236,15 +231,11 @@ pub fn publish(paths: &ProjectPaths) -> Result<()> {
     )?;
     let archive = crate::fs::create_tar_archive(outputs)?;
 
-    cli::print_publishing_documentation();
-    runtime.block_on(hex::publish_documentation(
-        &config.name,
-        &config.version,
-        archive,
-        &crate::hex::write_credentials(&credentials)?,
-        &hex_config,
-        &http,
-    ))?;
-    cli::print_published("documentation");
+    let publisher = crate::publish::Publisher::new(&runtime, &config)?;
+    if runtime.block_on(publisher.upload(None, archive, false, wait))?
+        == crate::publish::Publication::Published
+    {
+        cli::print_published("documentation");
+    }
     Ok(())
 }

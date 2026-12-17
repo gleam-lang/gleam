@@ -89,15 +89,30 @@ publishing. If you have a prototype package that you wish to use
 in another project then use git dependencies instead of publishing
 to the package repository.
 
-This command optionally accepts the environment variable
-`HEXPM_API_KEY`, which can hold a Hex API key to authenticate
-with Hex.
+Gleam uses `HEXPM_API_KEY` or your saved Hex login if available.
+
+To publish an existing package and its documentation from GitHub
+Actions without a saved credential, configure a workload identity
+on Hex for your repository and workflow. Set the matching environment
+(required for public repositories), grant the job `id-token: write`
+and run `gleam publish --yes`. Gleam requests a short-lived token
+scoped to this package. `HEX_WORKLOAD_IDENTITY_AUDIENCE` defaults to
+`hexpm`.
+
+If Hex requires approval, Gleam prints the approval link, expiry
+and SHA-256 checksums. Compare these with the staged files on Hex
+before approving. By default the command exits after staging.
+
+https://hex.pm/docs/workload-identity
 
 Usage: publish [OPTIONS]
 
 Options:
       --replace
           Replace the latest release with this one
+
+      --wait
+          Wait for approval if Hex stages the upload
 
   -y, --yes
           Automatically accept confirmation prompts

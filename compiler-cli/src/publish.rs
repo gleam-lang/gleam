@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021 The Gleam contributors
 
+#[cfg(test)]
+mod tests;
+mod upload;
+
+pub(crate) use upload::{Publication, Publisher};
+
 use camino::{Utf8Path, Utf8PathBuf};
 use ecow::EcoString;
 use flate2::{Compression, write::GzEncoder};
@@ -13,7 +19,6 @@ use gleam_core::{
     dependency::PackageFetcher as _,
     docs::{Dependency, DependencyKind, DocContext},
     error::{FileIoCause, InvalidReadmeReason, SmallVersion, wrap},
-    hex,
     io::HttpClient as _,
     manifest::ManifestPackageSource,
     paths::{self, ProjectPaths},
@@ -32,7 +37,7 @@ use crate::{
 
 const CORE_TEAM_PUBLISH_PASSWORD: &str = "Trans rights are human rights";
 
-pub fn command(paths: &ProjectPaths, replace: bool, i_am_sure: bool) -> Result<()> {
+pub fn command(paths: &ProjectPaths, replace: bool, i_am_sure: bool, wait: bool) -> Result<()> {
     let mut config = crate::config::root_config(paths)?;
 
     let should_publish = check_for_gleam_prefix(&config)? && check_repo_url(&config, i_am_sure)?;
@@ -96,30 +101,12 @@ pub fn command(paths: &ProjectPaths, replace: bool, i_am_sure: bool) -> Result<(
         return Ok(());
     }
 
-    let credentials = crate::hex::HexAuthentication::new(&runtime, &http, hex_config.clone())
-        .get_or_create_api_credentials()?;
-    let credentials = crate::hex::write_credentials(&credentials)?;
-    cli::print_publishing(&config.name, &config.version);
-
-    runtime.block_on(hex::publish_package(
-        package_tarball,
-        config.version.to_string(),
-        &config.name,
-        &credentials,
-        &hex_config,
-        replace,
-        &http,
-    ))?;
-
-    cli::print_publishing_documentation();
-    runtime.block_on(hex::publish_documentation(
-        &config.name,
-        &config.version,
-        docs_tarball,
-        &credentials,
-        &hex_config,
-        &http,
-    ))?;
+    let publisher = Publisher::new(&runtime, &config)?;
+    let result =
+        runtime.block_on(publisher.upload(Some(package_tarball), docs_tarball, replace, wait))?;
+    if result == Publication::Staged {
+        return Ok(());
+    }
     cli::print_published("package and documentation");
     println!(
         "\nView your package at https://hex.pm/packages/{}",
