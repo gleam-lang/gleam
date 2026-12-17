@@ -25,6 +25,8 @@ use crate::{
     paths::{self, ProjectPaths},
 };
 
+pub const HEXPM_REPOSITORY: &str = "hexpm";
+
 pub const HEXPM_PUBLIC_KEY: &[u8] = b"-----BEGIN PUBLIC KEY-----
 MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApqREcFDt5vV21JVe2QNB
 Edvzk6w36aNFhVGWN5toNJRjRJ6m4hIuG4KaXtDWVLjnvct6MYMfqhC79HAGwyF+
@@ -65,6 +67,8 @@ pub async fn publish_package<Http: HttpClient>(
         | ApiError::UnexpectedResponse(..)
         | ApiError::InvalidPackageNameFormat(_)
         | ApiError::IncorrectPayloadSignature
+        | ApiError::IncorrectPackageName { .. }
+        | ApiError::IncorrectRepositoryName { .. }
         | ApiError::InvalidProtobuf(_)
         | ApiError::InvalidVersionFormat(_)
         | ApiError::NotFound

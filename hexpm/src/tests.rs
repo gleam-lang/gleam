@@ -551,10 +551,56 @@ fn get_package_response_ok() {
     let package = crate::repository_v2_get_package_response(
         response,
         std::include_bytes!("../test/public_key"),
+        "exfmt",
+        "hexpm",
     )
     .unwrap();
 
     assert_eq!(expected_package_exfmt(), package);
+}
+
+#[test]
+fn get_package_response_wrong_name() {
+    let response_body = std::include_bytes!("../test/package_exfmt");
+    let response = make_response(200, response_body.to_vec());
+
+    let error = crate::repository_v2_get_package_response(
+        response,
+        std::include_bytes!("../test/public_key"),
+        "gleam_otp",
+        "hexpm",
+    )
+    .unwrap_err();
+
+    assert_matches!(
+        error,
+        ApiError::IncorrectPackageName {
+            expected,
+            actual,
+        } if expected == "gleam_otp" && actual == "exfmt"
+    );
+}
+
+#[test]
+fn get_package_response_wrong_repository() {
+    let response_body = std::include_bytes!("../test/package_exfmt");
+    let response = make_response(200, response_body.to_vec());
+
+    let error = crate::repository_v2_get_package_response(
+        response,
+        std::include_bytes!("../test/public_key"),
+        "exfmt",
+        "other_repo",
+    )
+    .unwrap_err();
+
+    assert_matches!(
+        error,
+        ApiError::IncorrectRepositoryName {
+            expected,
+            actual,
+        } if expected == "other_repo" && actual == "hexpm"
+    );
 }
 
 #[test]
@@ -563,6 +609,8 @@ fn get_package_response_not_found() {
     let error = crate::repository_v2_get_package_response(
         response,
         std::include_bytes!("../test/public_key"),
+        "exfmt",
+        "hexpm",
     )
     .unwrap_err();
 
@@ -575,6 +623,8 @@ fn get_package_response_unauthorized() {
     let error = crate::repository_v2_get_package_response(
         response,
         std::include_bytes!("../test/public_key"),
+        "exfmt",
+        "hexpm",
     )
     .unwrap_err();
 
@@ -593,6 +643,8 @@ fn get_package_from_bytes_ok() {
     let package = crate::repository_v2_package_parse_body(
         &uncompressed,
         std::include_bytes!("../test/public_key"),
+        "exfmt",
+        "hexpm",
     )
     .expect("package failed to parse");
 
@@ -600,10 +652,62 @@ fn get_package_from_bytes_ok() {
 }
 
 #[test]
+fn get_package_from_bytes_wrong_name() {
+    let response_body = std::include_bytes!("../test/package_exfmt");
+    let mut uncompressed = Vec::new();
+    let mut decoder = GzDecoder::new(Cursor::new(response_body));
+    let _ = decoder
+        .read_to_end(&mut uncompressed)
+        .expect("failed to decompress body");
+
+    let error = crate::repository_v2_package_parse_body(
+        &uncompressed,
+        std::include_bytes!("../test/public_key"),
+        "gleam_otp",
+        "hexpm",
+    )
+    .unwrap_err();
+
+    assert_matches!(
+        error,
+        ApiError::IncorrectPackageName {
+            expected,
+            actual,
+        } if expected == "gleam_otp" && actual == "exfmt"
+    );
+}
+
+#[test]
+fn get_package_from_bytes_wrong_repository() {
+    let response_body = std::include_bytes!("../test/package_exfmt");
+    let mut uncompressed = Vec::new();
+    let mut decoder = GzDecoder::new(Cursor::new(response_body));
+    let _ = decoder
+        .read_to_end(&mut uncompressed)
+        .expect("failed to decompress body");
+
+    let error = crate::repository_v2_package_parse_body(
+        &uncompressed,
+        std::include_bytes!("../test/public_key"),
+        "exfmt",
+        "other_repo",
+    )
+    .unwrap_err();
+
+    assert_matches!(
+        error,
+        ApiError::IncorrectRepositoryName {
+            expected,
+            actual,
+        } if expected == "other_repo" && actual == "hexpm"
+    );
+}
+
+#[test]
 fn get_package_from_bytes_malformed() {
     // Public key should not be a valid protobuf and should therefore fail
     let bytes = std::include_bytes!("../test/public_key").to_vec();
-    let package_error = crate::repository_v2_package_parse_body(&bytes, &bytes)
+    let package_error = crate::repository_v2_package_parse_body(&bytes, &bytes, "exfmt", "hexpm")
         .expect_err("parsing failed to fail");
 
     assert!(package_error.is_invalid_protobuf());
@@ -627,6 +731,7 @@ fn get_repository_versions_response_ok() {
     let versions = crate::repository_v2_get_versions_response(
         response,
         std::include_bytes!("../test/public_key"),
+        "hexpm",
     );
 
     assert_eq!(
@@ -647,6 +752,27 @@ fn get_repository_versions_response_ok() {
 }
 
 #[test]
+fn get_repository_versions_response_wrong_repository() {
+    let response_body = std::include_bytes!("../test/versions");
+    let response = make_response(200, response_body.to_vec());
+
+    let error = crate::repository_v2_get_versions_response(
+        response,
+        std::include_bytes!("../test/public_key"),
+        "other_repo",
+    )
+    .unwrap_err();
+
+    assert_matches!(
+        error,
+        ApiError::IncorrectRepositoryName {
+            expected,
+            actual,
+        } if expected == "other_repo" && actual == "hexpm"
+    );
+}
+
+#[test]
 fn get_repository_versions_from_bytes_ok() {
     let response_body = std::include_bytes!("../test/versions");
     let mut uncompressed = Vec::new();
@@ -658,6 +784,7 @@ fn get_repository_versions_from_bytes_ok() {
     let versions = crate::repository_v2_get_versions_body(
         &uncompressed,
         std::include_bytes!("../test/public_key"),
+        "hexpm",
     )
     .expect("versions failed to parse");
 
@@ -679,11 +806,36 @@ fn get_repository_versions_from_bytes_ok() {
 }
 
 #[test]
+fn get_repository_versions_from_bytes_wrong_repository() {
+    let response_body = std::include_bytes!("../test/versions");
+    let mut uncompressed = Vec::new();
+    let mut decoder = GzDecoder::new(Cursor::new(response_body));
+    let _ = decoder
+        .read_to_end(&mut uncompressed)
+        .expect("failed to decompress body");
+
+    let error = crate::repository_v2_get_versions_body(
+        &uncompressed,
+        std::include_bytes!("../test/public_key"),
+        "other_repo",
+    )
+    .unwrap_err();
+
+    assert_matches!(
+        error,
+        ApiError::IncorrectRepositoryName {
+            expected,
+            actual,
+        } if expected == "other_repo" && actual == "hexpm"
+    );
+}
+
+#[test]
 fn get_repository_versions_from_bytes_malformed() {
     // Public key should not be a valid protobuf and should therefore fail
     let bytes = std::include_bytes!("../test/public_key").to_vec();
-    let versions_error =
-        crate::repository_v2_get_versions_body(&bytes, &bytes).expect_err("parsing failed to fail");
+    let versions_error = crate::repository_v2_get_versions_body(&bytes, &bytes, "hexpm")
+        .expect_err("parsing failed to fail");
 
     assert!(versions_error.is_invalid_protobuf());
 }
