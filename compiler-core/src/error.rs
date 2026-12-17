@@ -486,6 +486,16 @@ pub enum Error {
     },
     /// This happens when someone tries publishing a v0 package.
     CannotPublishV0,
+
+    /// A tarball had multiple entries with the same name.
+    ///
+    /// We consider this to be invalid as when there are multiple it is
+    /// unclear which one we would need to use to get the same behaviour
+    /// as Hex itself and other clients. Inconsistency in behaviour could
+    /// be taken advantage of by malicious actors.
+    DuplicateEntryInTar {
+        path: Utf8PathBuf,
+    },
 }
 
 #[derive(Debug, Eq, PartialEq, Clone, Copy)]
@@ -2901,6 +2911,22 @@ not be found in the Hex package repository."
                 level: Level::Error,
                 location: None,
             }],
+
+            Error::DuplicateEntryInTar { path } => vec![Diagnostic {
+                title: "Duplicate entry in tarball".into(),
+                text: wrap_format!(
+                    "There are multiple entries for {path} in the tarball \
+so it is not possible to tell which one should be used.
+
+It may be that the tarball is the result of a bug or that it is deliberately \
+constructed this way for malicious reasons. Please report this problem to us:
+https://github.com/gleam-lang/gleam/issues/new
+"
+                ),
+                hint: None,
+                level: Level::Error,
+                location: None,
+            }],
         }
     }
 
@@ -3132,6 +3158,9 @@ public API so cannot be published"
                 eco_format!("reading package metadata failed: {error}")
             }
             Error::CannotPublishV0 => "Cannot publish a v0 package".into(),
+            Error::DuplicateEntryInTar { path } => {
+                eco_format!("this path appears multiple times in tarball: {path}")
+            }
         }
     }
 }
