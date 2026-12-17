@@ -1260,6 +1260,7 @@ fn release_metadata_as_erlang() {
 #[test]
 fn repository_metadata() {
     let config = PackageConfig {
+        name: "demo".into(),
         version: "1.2.3".try_into().unwrap(),
         repository: Some(Repository::GitHub {
             user: "acme".into(),
@@ -1270,20 +1271,7 @@ fn repository_metadata() {
         ..PackageConfig::default()
     };
     let metadata = metadata_config(&config, &HashMap::new(), &[], &[]).unwrap();
-    let terms = erlang_consult::read_all(metadata.as_bytes()).unwrap();
-    for (key, value) in [
-        ("source_url", "https://github.com/acme/project"),
-        ("source_ref", "demo-v1.2.3"),
-        ("source_directory", "packages/demo"),
-    ] {
-        assert!(terms.contains(&erlang_consult::Term::Tuple(vec![
-            erlang_consult::Term::Binary(key.as_bytes().to_vec()),
-            erlang_consult::Term::Binary(value.as_bytes().to_vec()),
-        ])));
-    }
-    assert!(
-        metadata.contains(r#"{<<"Repository"/utf8>>, <<"https://github.com/acme/project"/utf8>>}"#)
-    );
+    insta::assert_snapshot!(metadata);
 }
 
 #[test]
