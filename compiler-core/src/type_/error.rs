@@ -1955,7 +1955,10 @@ pub enum UnifyErrorSituation {
 
     /// A function was found to return a value that did not match its return
     /// annotation.
-    ReturnAnnotationMismatch,
+    ReturnAnnotationMismatch {
+        /// Set if the returned type was decided by the value a callback returns.
+        callback_return_location: Option<SrcSpan>,
+    },
 
     PipeTypeMismatch,
 
@@ -1998,7 +2001,9 @@ impl UnifyErrorSituation {
                 "This case clause was found to return a different type than the previous
 one, but all case clauses must return the same type.",
             ),
-            Self::ReturnAnnotationMismatch => Some(
+            Self::ReturnAnnotationMismatch {
+                callback_return_location: _,
+            } => Some(
                 "The type of this returned value doesn't match the return type
 annotation of this function.",
             ),
@@ -2074,8 +2079,10 @@ impl UnifyError {
         self.with_unify_error_situation(UnifyErrorSituation::ListTailMismatch)
     }
 
-    pub fn return_annotation_mismatch(self) -> Self {
-        self.with_unify_error_situation(UnifyErrorSituation::ReturnAnnotationMismatch)
+    pub fn return_annotation_mismatch(self, callback_return_location: Option<SrcSpan>) -> Self {
+        self.with_unify_error_situation(UnifyErrorSituation::ReturnAnnotationMismatch {
+            callback_return_location,
+        })
     }
 
     pub fn operator_situation(self, binop: BinOp) -> Self {

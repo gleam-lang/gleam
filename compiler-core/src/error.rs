@@ -3789,6 +3789,22 @@ But function expects:
                 Some(UnifyErrorSituation::CaseClauseMismatch { clause_location }) => {
                     (clause_location, None, vec![])
                 }
+                // When the returned type was decided by the value a callback
+                // returns we also point at that value, as that is where the
+                // mismatched type comes from.
+                Some(UnifyErrorSituation::ReturnAnnotationMismatch {
+                    callback_return_location: Some(callback_return_location),
+                }) => (
+                    location,
+                    hint_wrap_value_in_result(expected, given),
+                    vec![ExtraLabel {
+                        src_info: None,
+                        label: Label {
+                            text: Some("The returned type comes from this value".into()),
+                            span: *callback_return_location,
+                        },
+                    }],
+                ),
                 // In all other cases we just highlight the offending expression, optionally
                 // adding the wrapping hint if it makes sense.
                 Some(_) | None => (location, hint_wrap_value_in_result(expected, given), vec![]),

@@ -1,0 +1,32 @@
+---
+source: compiler-core/src/type_/tests/callback_return_type.rs
+expression: "\nfn wibble(f: fn() -> a) -> a {\n  f()\n}\n\npub fn main() -> Int {\n  wibble(fn() -> String { todo })\n}\n"
+---
+----- SOURCE CODE
+
+fn wibble(f: fn() -> a) -> a {
+  f()
+}
+
+pub fn main() -> Int {
+  wibble(fn() -> String { todo })
+}
+
+
+----- ERROR
+error: Type mismatch
+  ┌─ /src/one/two.gleam:7:3
+  │
+7 │   wibble(fn() -> String { todo })
+  │   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The type of this returned value doesn't match the return type
+annotation of this function.
+
+Expected type:
+
+    Int
+
+Found type:
+
+    String

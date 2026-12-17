@@ -1,0 +1,35 @@
+---
+source: compiler-core/src/type_/tests/callback_return_type.rs
+expression: "\nfn wibble(f: fn() -> a) -> List(a) {\n  [f()]\n}\n\npub fn main() -> List(Int) {\n  use <- wibble()\n  \"This is not an Int\"\n}\n"
+---
+----- SOURCE CODE
+
+fn wibble(f: fn() -> a) -> List(a) {
+  [f()]
+}
+
+pub fn main() -> List(Int) {
+  use <- wibble()
+  "This is not an Int"
+}
+
+
+----- ERROR
+error: Type mismatch
+  ┌─ /src/one/two.gleam:7:3
+  │
+7 │   use <- wibble()
+  │   ^^^^^^^^^^^^^^^
+8 │   "This is not an Int"
+  │   -------------------- The returned type comes from this value
+
+The type of this returned value doesn't match the return type
+annotation of this function.
+
+Expected type:
+
+    List(Int)
+
+Found type:
+
+    List(String)
