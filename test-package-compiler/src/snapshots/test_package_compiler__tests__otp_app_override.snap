@@ -9,7 +9,7 @@ expression: "./cases/otp_app_override"
 <.cache binary>
 
 //// otp_app_override/_gleam_artefacts/main.cache_meta
-<28 byte binary>
+<37 byte binary>
 
 //// otp_app_override/ebin/main.beam
 <0 byte binary>

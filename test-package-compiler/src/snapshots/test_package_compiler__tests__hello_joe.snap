@@ -9,7 +9,7 @@ expression: "./cases/hello_joe"
 <.cache binary>
 
 //// hello_joe/_gleam_artefacts/hello_joe.cache_meta
-<31 byte binary>
+<40 byte binary>
 
 //// hello_joe/ebin/hello_joe.app
 {application, hello_joe, [
