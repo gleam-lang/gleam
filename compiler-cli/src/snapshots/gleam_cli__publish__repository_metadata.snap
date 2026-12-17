@@ -1,0 +1,20 @@
+---
+source: compiler-cli/src/publish.rs
+expression: metadata
+---
+{<<"name">>, <<"demo"/utf8>>}.
+{<<"app">>, <<"demo"/utf8>>}.
+{<<"version">>, <<"1.2.3"/utf8>>}.
+{<<"description">>, <<""/utf8>>}.
+{<<"licenses">>, []}.
+{<<"build_tools">>, [<<"gleam"/utf8>>]}.
+{<<"source_url">>, <<"https://github.com/acme/project"/utf8>>}.
+{<<"source_ref">>, <<"demo-v1.2.3"/utf8>>}.
+{<<"source_directory">>, <<"packages/demo"/utf8>>}.
+{<<"links">>, [
+  {<<"Repository"/utf8>>, <<"https://github.com/acme/project"/utf8>>}
+]}.
+{<<"requirements">>, [
+]}.
+{<<"files">>, [
+]}.
