@@ -13,7 +13,7 @@ use gleam_core::{
 };
 
 pub use auth::{HexAuthentication, read_env_readonly_api_key};
-pub use workload_identity::GitHubActions;
+pub use workload_identity::WorkloadIdentity;
 
 /// Prepare credentials for user for write actions.
 /// This will prompt for a one-time-password if needed.

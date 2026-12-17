@@ -3,7 +3,7 @@
 
 use super::upload::PublishAuth;
 use super::*;
-use crate::hex::GitHubActions;
+use crate::hex::WorkloadIdentity;
 use http::{Method, Request, Response};
 use std::sync::Mutex;
 
@@ -89,7 +89,7 @@ fn run_upload(
 }
 
 fn job() -> PublishAuth {
-    PublishAuth::GitHubActions(GitHubActions::detect(github_env, || false).unwrap())
+    PublishAuth::WorkloadIdentity(WorkloadIdentity::detect(github_env, || false).unwrap())
 }
 
 #[test]
@@ -145,21 +145,25 @@ fn workload_identity_publishes_package_and_docs_with_one_exchange() {
 fn configured_credentials_take_precedence_over_workload_identity() {
     let with_key = |name: &str| match name {
         "HEXPM_API_KEY" => Some("my-key".into()),
-        _ => github_env(name),
+        _ => panic!("unexpected lookup of {name} with a configured API key"),
     };
-    assert!(GitHubActions::detect(with_key, || false).is_none());
-    assert!(GitHubActions::detect(github_env, || true).is_none());
+    assert!(WorkloadIdentity::detect(with_key, || false).is_none());
+    let saved_session = |name: &str| match name {
+        "HEXPM_API_KEY" => None,
+        _ => panic!("unexpected lookup of {name} with a saved session"),
+    };
+    assert!(WorkloadIdentity::detect(saved_session, || true).is_none());
     let with_read_key = |name: &str| match name {
         "HEXPM_API_KEY" => Some("  ".into()),
         "HEXPM_READ_API_KEY" => Some("read-only".into()),
         _ => github_env(name),
     };
-    assert!(GitHubActions::detect(with_read_key, || false).is_some());
+    assert!(WorkloadIdentity::detect(with_read_key, || false).is_some());
 }
 
 #[test]
 fn local_authentication_without_both_github_actions_variables() {
-    assert!(GitHubActions::detect(|_| None, || false).is_none());
+    assert!(WorkloadIdentity::detect(|_| None, || false).is_none());
     for missing in [
         "ACTIONS_ID_TOKEN_REQUEST_URL",
         "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
@@ -172,7 +176,7 @@ fn local_authentication_without_both_github_actions_variables() {
                     github_env(name)
                 }
             };
-            assert!(GitHubActions::detect(env, || false).is_none());
+            assert!(WorkloadIdentity::detect(env, || false).is_none());
         }
     }
 }
@@ -244,9 +248,9 @@ fn workload_identity_uses_configured_audience() {
         "ACTIONS_ID_TOKEN_REQUEST_URL" => Some("https://runner.example/id".into()),
         _ => github_env(name),
     };
-    let job = GitHubActions::detect(env, || false).unwrap();
+    let job = WorkloadIdentity::detect(env, || false).unwrap();
     let (result, requests) = publish(
-        PublishAuth::GitHubActions(job),
+        PublishAuth::WorkloadIdentity(job),
         &[(200, r#"{"audience":"hex/test&ci"}"#), (403, "")],
     );
     assert!(result.is_err());
@@ -451,7 +455,7 @@ fn invalid_oidc_urls_stop_before_requesting_a_token() {
         "https://runner.example/id?audience=other",
         "invalid",
     ] {
-        let job = GitHubActions::detect(
+        let job = WorkloadIdentity::detect(
             |name| match name {
                 "ACTIONS_ID_TOKEN_REQUEST_URL" => Some(url.into()),
                 _ => github_env(name),
@@ -459,7 +463,7 @@ fn invalid_oidc_urls_stop_before_requesting_a_token() {
             || false,
         )
         .unwrap();
-        let (result, _) = publish(PublishAuth::GitHubActions(job), &[AUDIENCE]);
+        let (result, _) = publish(PublishAuth::WorkloadIdentity(job), &[AUDIENCE]);
         assert!(result.is_err());
     }
 }

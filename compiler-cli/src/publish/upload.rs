@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 The Gleam contributors
 
-use crate::{cli, hex::GitHubActions, http::HttpClient};
+use crate::{cli, hex::WorkloadIdentity, http::HttpClient};
 use gleam_core::{Error, Result, config::PackageConfig, hex};
 use hexpm::{ApprovalStatus, StagedKind, StagedRelease, WriteActionCredentials};
 use sha2::{Digest, Sha256};
@@ -9,7 +9,7 @@ use std::time::Duration;
 
 pub(super) enum PublishAuth {
     Configured(WriteActionCredentials),
-    GitHubActions(GitHubActions),
+    WorkloadIdentity(WorkloadIdentity),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -31,10 +31,10 @@ impl<'a> Publisher<'a, HttpClient> {
         config: &'a PackageConfig,
     ) -> Result<Self> {
         let hex_config = hexpm::Config::new();
-        let (http, auth) = match GitHubActions::for_publish() {
-            Some(job) => (
+        let (http, auth) = match WorkloadIdentity::for_publish() {
+            Some(identity) => (
                 HttpClient::for_workload_identity()?,
-                PublishAuth::GitHubActions(job),
+                PublishAuth::WorkloadIdentity(identity),
             ),
             None => {
                 let http = HttpClient::new();
@@ -68,8 +68,10 @@ impl<Http: gleam_core::io::HttpClient> Publisher<'_, Http> {
         let version = &self.config.version;
         let mut credentials = match &self.auth {
             PublishAuth::Configured(credentials) => credentials.clone(),
-            PublishAuth::GitHubActions(job) => {
-                let credentials = job.exchange(name, &self.hex_config, &self.http).await?;
+            PublishAuth::WorkloadIdentity(identity) => {
+                let credentials = identity
+                    .exchange(name, &self.hex_config, &self.http)
+                    .await?;
                 println!("Authenticated with Hex workload identity");
                 credentials
             }
@@ -147,9 +149,11 @@ impl<Http: gleam_core::io::HttpClient> Publisher<'_, Http> {
             let mut response = self.http.send(request(credentials)?).await?;
             // Workload tokens expire after 15 minutes and have no refresh token.
             if response.status() == http::StatusCode::UNAUTHORIZED
-                && let PublishAuth::GitHubActions(job) = &self.auth
+                && let PublishAuth::WorkloadIdentity(identity) = &self.auth
             {
-                *credentials = job.exchange(name, &self.hex_config, &self.http).await?;
+                *credentials = identity
+                    .exchange(name, &self.hex_config, &self.http)
+                    .await?;
                 response = self.http.send(request(credentials)?).await?;
             }
             match release.status_response(response).map_err(Error::hex)? {
