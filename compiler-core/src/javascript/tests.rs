@@ -187,6 +187,7 @@ pub fn compile(src: &str, deps: Vec<(&str, &str, &str)>) -> TypedModule {
             dev_dependencies: &HashSet::new(),
             target_support: TargetSupport::Enforced,
             package_config: &dep_config,
+            warn_on_transitive_imports: true,
         }
         .infer_module(ast, line_numbers, "".into())
         .expect("should successfully infer");
@@ -213,6 +214,7 @@ pub fn compile(src: &str, deps: Vec<(&str, &str, &str)>) -> TypedModule {
         dev_dependencies: &HashSet::new(),
         target_support: TargetSupport::NotEnforced,
         package_config: &config,
+        warn_on_transitive_imports: true,
     }
     .infer_module(ast, line_numbers, "src/module.gleam".into())
     .expect("should successfully infer")

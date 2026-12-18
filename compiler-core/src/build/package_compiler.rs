@@ -64,6 +64,7 @@ pub struct PackageCompiler<'a, IO> {
     pub ids: UniqueIdGenerator,
     pub write_metadata: bool,
     pub perform_codegen: bool,
+    pub warn_on_transitive_imports: bool,
     /// If set to false the compiler won't load and analyse any of the package's
     /// modules and always succeed compilation returning no compile modules.
     ///
@@ -108,6 +109,7 @@ where
             compile_modules: true,
             write_entrypoint: false,
             copy_native_files: true,
+            warn_on_transitive_imports: true,
             subprocess_stdio: Stdio::Inherit,
             target_support: TargetSupport::NotEnforced,
             cached_warnings: CachedWarnings::Ignore,
@@ -582,6 +584,7 @@ struct PackageModulesAnalyser<'a> {
     target: Target,
     ids: &'a UniqueIdGenerator,
     warnings: &'a WarningEmitter,
+    warn_on_transitive_imports: bool,
 
     module_interfaces: &'a mut imbl::HashMap<EcoString, type_::ModuleInterface>,
     incomplete_modules: &'a mut HashSet<EcoString>,
@@ -631,6 +634,7 @@ impl<'a> PackageModulesAnalyser<'a> {
             warnings,
             module_interfaces,
             incomplete_modules,
+            warn_on_transitive_imports: package_compiler.warn_on_transitive_imports,
 
             direct_dependencies,
             dev_dependencies,
@@ -830,6 +834,7 @@ impl<'a> PackageModulesAnalyser<'a> {
             dev_dependencies: &self.dev_dependencies,
             target_support: self.target_support,
             package_config: self.package_config,
+            warn_on_transitive_imports: self.warn_on_transitive_imports,
         }
         .infer_module(module_ast, line_numbers, path)
     }

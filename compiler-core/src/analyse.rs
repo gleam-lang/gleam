@@ -156,6 +156,7 @@ pub struct ModuleAnalyzerConstructor<'a, A> {
     pub dev_dependencies: &'a HashSet<EcoString>,
     pub target_support: TargetSupport,
     pub package_config: &'a PackageConfig,
+    pub warn_on_transitive_imports: bool,
 }
 
 impl<A> ModuleAnalyzerConstructor<'_, A> {
@@ -185,6 +186,7 @@ impl<A> ModuleAnalyzerConstructor<'_, A> {
             hydrators: HashMap::with_capacity(module.definitions.len()),
             module_name: module.name.clone(),
             minimum_required_version: Version::new(0, 1, 0),
+            warn_on_transitive_imports: self.warn_on_transitive_imports,
         }
         .infer_module(module)
     }
@@ -206,6 +208,7 @@ struct ModuleAnalyzer<'a, A> {
     value_names: HashMap<EcoString, SrcSpan>,
     hydrators: HashMap<EcoString, Hydrator>,
     module_name: EcoString,
+    warn_on_transitive_imports: bool,
 
     /// The minimum Gleam version required to compile the analysed module.
     minimum_required_version: Version,
@@ -929,6 +932,7 @@ impl<'a, A> ModuleAnalyzer<'a, A> {
         if module_info.package != GLEAM_CORE_PACKAGE_NAME
             && module_info.package != self.package_config.name
             && !self.direct_dependencies.contains_key(&module_info.package)
+            && self.warn_on_transitive_imports
         {
             self.warnings.emit(Warning::TransitiveDependencyImported {
                 location,

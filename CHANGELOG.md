@@ -501,6 +501,11 @@
 
 ### Bug fixes
 
+- Fixed a bug where `gleam compile-package` would emit the transitive
+  dependency warning, even though this command does not know which packages
+  are direct dependencies.
+  ([Rubén Acevedo](https://github.com/ruben-acevedo))
+
 - Fixed a bug where the language server "Generate variant" code action would
   duplicate module name when triggered on qualified values.
   ([Andrey Kozhev](https://github.com/ankddev))
