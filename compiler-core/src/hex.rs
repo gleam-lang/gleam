@@ -48,7 +48,7 @@ pub async fn publish_package<Http: HttpClient>(
     config: &hexpm::Config,
     replace: bool,
     http: &Http,
-) -> Result<()> {
+) -> Result<Option<hexpm::StagedRelease>> {
     tracing::info!("Publishing package, replace: {}", replace);
     let request = hexpm::api_publish_package_request(release_tarball, api_key, config, replace);
     let response = http.send(request).await?;
@@ -76,7 +76,7 @@ pub async fn publish_package<Http: HttpClient>(
         | ApiError::OAuthRefreshTokenRejected
         | ApiError::IncorrectOneTimePassword
         | ApiError::LateDeletion
-        | ApiError::LateModification => Error::hex(error),
+        | ApiError::LateModification => publish_error(error, api_key),
     })
 }
 
@@ -408,13 +408,34 @@ pub async fn publish_documentation<Http: HttpClient>(
     api_key: &WriteActionCredentials,
     config: &hexpm::Config,
     http: &Http,
-) -> Result<()> {
+) -> Result<Option<hexpm::StagedRelease>> {
     tracing::info!("publishing_documentation");
     let request =
         hexpm::api_publish_docs_request(name, &version.to_string(), archive, api_key, config)
             .map_err(Error::hex)?;
     let response = http.send(request).await?;
-    hexpm::api_publish_docs_response(response).map_err(Error::hex)
+    hexpm::api_publish_docs_response(response).map_err(|error| publish_error(error, api_key))
+}
+
+fn publish_error(error: ApiError, credentials: &WriteActionCredentials) -> Error {
+    if let WriteActionCredentials::WorkloadIdentity(authorization) = credentials
+        && let ApiError::UnexpectedResponse(status, body) = &error
+    {
+        // Show Hex's field errors without echoing credentials or the raw response into CI logs.
+        if *status == http::StatusCode::UNPROCESSABLE_ENTITY
+            && let Ok(data) = serde_json::from_str::<serde_json::Value>(body)
+            && let Some(errors @ serde_json::Value::Object(_)) = data.get("errors")
+            && let Ok(header) = authorization.to_str()
+            && let Some(token) = header.strip_prefix("Bearer ")
+        {
+            let errors = errors.to_string().replace(token, "[redacted]");
+            return Error::Hex(format!("Hex rejected the upload ({status}): {errors}"));
+        }
+        return Error::Hex(format!(
+            "Unexpected response from Hex during upload ({status})"
+        ));
+    }
+    Error::hex(error)
 }
 
 /// Build metadata read from a Hex package tarball's metadata.config

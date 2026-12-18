@@ -19,6 +19,8 @@ categories = ["api-bindings"]
 bytes = "1"
 # gzip (de)compression
 flate2 = "1.1"
+# OAuth token exchange
+form_urlencoded = "1"
 # RSA signature and SHA256 checksum verification
 ring = "0.17"
 # PEM -> DER conversion

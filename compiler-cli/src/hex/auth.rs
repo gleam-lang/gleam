@@ -376,7 +376,7 @@ pub fn read_env_readonly_api_key() -> Option<hexpm::Credentials> {
     api_key_credentials(&std::env::var(READONLY_API_ENV_NAME).unwrap_or_default())
 }
 
-fn api_key_credentials(api_key: &str) -> Option<hexpm::Credentials> {
+pub(super) fn api_key_credentials(api_key: &str) -> Option<hexpm::Credentials> {
     let api_key = api_key.trim();
     if api_key.is_empty() {
         None

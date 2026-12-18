@@ -18,11 +18,20 @@ use crate::fs;
 static REQWEST_CLIENT: OnceLock<Client> = OnceLock::new();
 
 #[derive(Debug)]
-pub struct HttpClient;
+pub enum HttpClient {
+    Shared,
+    WorkloadIdentity(Client),
+}
 
 impl HttpClient {
     pub fn new() -> Self {
-        Self
+        Self::Shared
+    }
+
+    pub fn for_workload_identity() -> Result<Self> {
+        // A redirect could forward the JWT bearer grant to another endpoint.
+        let builder = Client::builder().redirect(reqwest::redirect::Policy::none());
+        build_client(builder).map(Self::WorkloadIdentity)
     }
 
     pub fn boxed() -> Box<Self> {
@@ -33,15 +42,21 @@ impl HttpClient {
 #[async_trait]
 impl gleam_core::io::HttpClient for HttpClient {
     async fn send(&self, request: Request<Vec<u8>>) -> Result<Response<Vec<u8>>> {
-        tracing::debug!(
-            method = request.method().as_str(),
-            url = request.uri().to_string(),
-            "http-send",
-        );
+        let client = match self {
+            Self::Shared => {
+                tracing::debug!(
+                    method = request.method().as_str(),
+                    url = request.uri().to_string(),
+                    "http-send",
+                );
+                init_client()?
+            }
+            // The runner supplies the OIDC request URL. Keep it out of logs.
+            Self::WorkloadIdentity(client) => client,
+        };
         let request = request
             .try_into()
             .expect("Unable to convert HTTP request for use by reqwest library");
-        let client = init_client()?;
         let mut response = client
             .execute(request)
             .await
@@ -69,7 +84,7 @@ fn init_client() -> Result<&'static Client, Error> {
         return Ok(client);
     }
 
-    let client = build_client()?;
+    let client = build_client(Client::builder())?;
     Ok(REQWEST_CLIENT.get_or_init(|| client))
 }
 
@@ -84,7 +99,7 @@ fn init_client() -> Result<&'static Client, Error> {
 /// and without it panics on the first request (see issue #5823). There we read
 /// the same system trust store from the filesystem and configure those roots
 /// explicitly instead.
-fn build_client() -> Result<Client, Error> {
+fn build_client(builder: reqwest::ClientBuilder) -> Result<Client, Error> {
     if cfg!(target_os = "android") {
         let mut certificates = system_certificates();
         if let Ok(certificate_path) = std::env::var("GLEAM_CACERTS_PATH") {
@@ -92,18 +107,18 @@ fn build_client() -> Result<Client, Error> {
             certificates.push(certificate);
         }
 
-        Client::builder()
+        builder
             .tls_certs_only(certificates)
             .build()
             .map_err(Error::http_reqwest_error)
     } else {
         let Ok(certificate_path) = std::env::var("GLEAM_CACERTS_PATH") else {
-            return Client::builder().build().map_err(Error::http_reqwest_error);
+            return builder.build().map_err(Error::http_reqwest_error);
         };
 
         tracing::trace!("Using GLEAM_CACERTS_PATH environment variable");
         let certificate = read_certificate(&certificate_path)?;
-        Client::builder()
+        builder
             .add_root_certificate(certificate)
             .build()
             .map_err(Error::http_reqwest_error)

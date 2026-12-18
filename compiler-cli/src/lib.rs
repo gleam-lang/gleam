@@ -187,15 +187,30 @@ pub enum Command {
     /// in another project then use git dependencies instead of publishing
     /// to the package repository.
     ///
-    /// This command optionally accepts the environment variable
-    /// `HEXPM_API_KEY`, which can hold a Hex API key to authenticate
-    /// with Hex.
+    /// Gleam uses `HEXPM_API_KEY` or your saved Hex login if available.
+    ///
+    /// To publish an existing package and its documentation from GitHub
+    /// Actions without a saved credential, configure a workload identity
+    /// on Hex for your repository and workflow. Set the matching environment
+    /// (required for public repositories), grant the job `id-token: write`
+    /// and run `gleam publish --yes`. Gleam requests a short-lived token
+    /// scoped to this package. `HEX_WORKLOAD_IDENTITY_AUDIENCE` defaults to
+    /// `hexpm`.
+    ///
+    /// If Hex requires approval, Gleam prints the approval link, expiry
+    /// and SHA-256 checksums. Compare these with the staged files on Hex
+    /// before approving. By default the command exits after staging.
+    ///
+    /// https://hex.pm/docs/workload-identity
     ///
     #[command(verbatim_doc_comment)]
     Publish {
         /// Replace the latest release with this one
         #[arg(long)]
         replace: bool,
+        /// Wait for approval if Hex stages the upload
+        #[arg(long)]
+        wait: bool,
         /// Automatically accept confirmation prompts
         #[arg(short, long)]
         yes: bool,
@@ -483,9 +498,9 @@ impl Command {
                 docs::build(&paths, docs::BuildOptions { open, target }).map(|()| 0)
             }
 
-            Self::Docs(Docs::Publish) => {
+            Self::Docs(Docs::Publish { wait }) => {
                 let paths = find_project_paths(directory)?;
-                docs::publish(&paths).map(|()| 0)
+                docs::publish(&paths, wait).map(|()| 0)
             }
 
             Self::Docs(Docs::Remove { package, version }) => {
@@ -593,9 +608,9 @@ impl Command {
             }
 
             Self::CompilePackage(opts) => compile_package::command(opts).map(|()| 0),
-            Self::Publish { replace, yes } => {
+            Self::Publish { replace, yes, wait } => {
                 let paths = find_project_paths(directory)?;
-                publish::command(&paths, replace, yes).map(|()| 0)
+                publish::command(&paths, replace, yes, wait).map(|()| 0)
             }
 
             Self::PrintConfig => {
@@ -1002,12 +1017,16 @@ pub enum Docs {
 
     /// Publish HTML docs to HexDocs
     ///
-    /// This command uses this environment variable:
-    ///
-    /// - HEXPM_API_KEY: (optional) A Hex API key to authenticate with the Hex package manager.
+    /// Uses the same Hex credentials and workload identity as `gleam publish`.
+    /// If Hex stages the documentation, Gleam prints the approval link,
+    /// expiry and SHA-256 checksum.
     ///
     #[command(verbatim_doc_comment)]
-    Publish,
+    Publish {
+        /// Wait for approval if Hex stages the upload
+        #[arg(long)]
+        wait: bool,
+    },
 
     /// Remove HTML docs from HexDocs
     ///

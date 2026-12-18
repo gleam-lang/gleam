@@ -126,6 +126,9 @@ impl RequestBuilder {
                 builder = builder.header("authorization", format!("Bearer {access_token}"));
                 builder = builder.header("x-hex-otp", one_time_password.to_string());
             }
+            WriteActionCredentials::WorkloadIdentity(authorization) => {
+                builder = builder.header("authorization", authorization);
+            }
             WriteActionCredentials::ApiKey(key) => {
                 builder = builder.header("authorization", key.to_string());
             }
@@ -144,12 +147,13 @@ pub enum Credentials {
 
 #[derive(Debug, Clone)]
 pub enum WriteActionCredentials {
-    // Short lived credential from OAuth.
-    // A one-time-password is required for write actions when using OAuth
+    // A user session requires a one-time password for write actions.
     OAuthAccessToken {
         access_token: EcoString,
         one_time_password: EcoString,
     },
+    // A package-scoped bearer token for publishing a release and its docs.
+    WorkloadIdentity(http::HeaderValue),
     // Long lived API key
     ApiKey(EcoString),
 }
@@ -576,10 +580,120 @@ pub fn api_publish_docs_request(
         .expect("publish_docs_request request"))
 }
 
-pub fn api_publish_docs_response(response: http::Response<Vec<u8>>) -> Result<(), ApiError> {
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum StagedKind {
+    Release,
+    Docs,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StagedRelease {
+    pub kind: StagedKind,
+    pub html_url: String,
+    pub expires_at: String,
+    pub checksum: String,
+    pub approval_checksum: String,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ApprovalStatus {
+    Staged,
+    Approved,
+    Rejected,
+    Expired,
+}
+
+// Direct and staged uploads both return 201. A direct docs upload has no body.
+fn publish_response(status: StatusCode, body: &[u8]) -> Result<Option<StagedRelease>, ApiError> {
+    if body.is_empty() {
+        return Ok(None);
+    }
+    let invalid = || ApiError::UnexpectedResponse(status, "Invalid publish response".into());
+    let data: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(body).map_err(|_| invalid())?;
+    match data.get("status") {
+        None => Ok(None),
+        Some(value) if value == "staged" => {
+            let staged: StagedRelease =
+                serde_json::from_value(data.into()).map_err(|_| invalid())?;
+            if !staged
+                .html_url
+                .starts_with("https://hex.pm/dashboard/staged-releases/")
+                || !staged.html_url.bytes().all(|b| b.is_ascii_graphic())
+                || staged.expires_at.is_empty()
+                || !staged.expires_at.bytes().all(|b| b.is_ascii_graphic())
+                || staged.checksum.is_empty()
+                || staged.approval_checksum.is_empty()
+            {
+                return Err(invalid());
+            }
+            Ok(Some(staged))
+        }
+        Some(_) => Err(invalid()),
+    }
+}
+
+impl StagedRelease {
+    pub fn status_request(
+        &self,
+        package: &str,
+        version: &str,
+        credentials: &WriteActionCredentials,
+        config: &Config,
+    ) -> Result<http::Request<Vec<u8>>, ApiError> {
+        // Construct the path on the configured API, never send credentials
+        // to a URL supplied by the upload response.
+        validate_package_and_version(package, version)?;
+        let suffix = match self.kind {
+            StagedKind::Release => "staged",
+            StagedKind::Docs => "docs/staged",
+        };
+        let path = format!("packages/{package}/releases/{version}/{suffix}");
+        let mut request = config
+            .api_request(Method::GET, &path)
+            .write_credentials(credentials)
+            .body(vec![])
+            .expect("staged release status request");
+        request.headers_mut().remove("x-hex-otp");
+        Ok(request)
+    }
+
+    pub fn status_response(
+        &self,
+        response: http::Response<Vec<u8>>,
+    ) -> Result<ApprovalStatus, ApiError> {
+        #[derive(Deserialize)]
+        struct Status {
+            status: ApprovalStatus,
+            approval_checksum: String,
+        }
+
+        let status = response.status();
+        let invalid = || {
+            ApiError::UnexpectedResponse(status, "Could not read the staged release status".into())
+        };
+        if status != StatusCode::OK {
+            return Err(invalid());
+        }
+        let data: Status = serde_json::from_slice(response.body()).map_err(|_| invalid())?;
+        if data.approval_checksum != self.approval_checksum {
+            return Err(ApiError::UnexpectedResponse(
+                status,
+                "Staged release changed while waiting for approval".into(),
+            ));
+        }
+        Ok(data.status)
+    }
+}
+
+pub fn api_publish_docs_response(
+    response: http::Response<Vec<u8>>,
+) -> Result<Option<StagedRelease>, ApiError> {
     let (parts, body) = response.into_parts();
     match parts.status {
-        StatusCode::CREATED => Ok(()),
+        StatusCode::CREATED => publish_response(parts.status, &body),
         StatusCode::NOT_FOUND => Err(ApiError::NotFound),
         StatusCode::TOO_MANY_REQUESTS => Err(ApiError::RateLimited),
         StatusCode::UNAUTHORIZED => Err(unauthorised_response(&parts.headers)),
@@ -612,10 +726,12 @@ pub fn api_publish_package_request(
         .expect("publish_package_request request")
 }
 
-pub fn api_publish_package_response(response: http::Response<Vec<u8>>) -> Result<(), ApiError> {
+pub fn api_publish_package_response(
+    response: http::Response<Vec<u8>>,
+) -> Result<Option<StagedRelease>, ApiError> {
     let (parts, body) = response.into_parts();
     match parts.status {
-        StatusCode::OK | StatusCode::CREATED => Ok(()),
+        StatusCode::OK | StatusCode::CREATED => publish_response(parts.status, &body),
         StatusCode::NOT_FOUND => Err(ApiError::NotFound),
         StatusCode::TOO_MANY_REQUESTS => Err(ApiError::RateLimited),
         StatusCode::UNAUTHORIZED => Err(unauthorised_response(&parts.headers)),
@@ -1172,6 +1288,100 @@ fn verify_payload(mut signed: Signed, pem_public_key: &[u8]) -> Result<Vec<u8>, 
     } else {
         Err(ApiError::IncorrectPayloadSignature)
     }
+}
+
+pub fn oidc_audience_request(config: &Config) -> http::Request<Vec<u8>> {
+    config
+        .api_request(Method::GET, "oidc/audience")
+        .builder
+        .body(vec![])
+        .expect("oidc_audience_request")
+}
+
+pub fn oidc_audience_response(
+    response: http::Response<Vec<u8>>,
+    expected: &str,
+) -> Result<(), ApiError> {
+    #[derive(Deserialize)]
+    struct Audience {
+        audience: String,
+    }
+
+    let status = response.status();
+    if status == StatusCode::OK
+        && let Ok(data) = serde_json::from_slice::<Audience>(response.body())
+        && data.audience == expected
+    {
+        return Ok(());
+    }
+    Err(ApiError::UnexpectedResponse(
+        status,
+        "Could not verify the Hex workload identity audience".into(),
+    ))
+}
+
+pub fn workload_identity_token_request(
+    package: &str,
+    assertion: &str,
+    config: &Config,
+) -> http::Request<Vec<u8>> {
+    let body = form_urlencoded::Serializer::new(String::new())
+        .append_pair("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer")
+        .append_pair("assertion", assertion)
+        .append_pair("scope", &format!("package:hexpm/{package}"))
+        .finish();
+    let mut request = config
+        .api_request(Method::POST, "oauth/token")
+        .builder
+        .body(body.into_bytes())
+        .expect("workload_identity_token_request");
+    request.headers_mut().insert(
+        http::header::CONTENT_TYPE,
+        http::HeaderValue::from_static("application/x-www-form-urlencoded"),
+    );
+    request
+}
+
+pub fn workload_identity_token_response(
+    package: &str,
+    response: http::Response<Vec<u8>>,
+) -> Result<WriteActionCredentials, ApiError> {
+    #[derive(Deserialize)]
+    struct Token {
+        access_token: String,
+        token_type: String,
+        expires_in: u64,
+        scope: String,
+    }
+
+    // Neither response bodies nor JSON errors may appear in diagnostics.
+    let status = response.status();
+    if status == StatusCode::TOO_MANY_REQUESTS {
+        return Err(ApiError::RateLimited);
+    }
+    if status != StatusCode::OK {
+        return Err(ApiError::UnexpectedResponse(
+            status,
+            format!(
+                "Workload identity exchange failed. Check the workload identity for {package} on Hex."
+            ),
+        ));
+    }
+    let invalid =
+        || ApiError::UnexpectedResponse(status, "Invalid workload identity token response".into());
+    let token: Token = serde_json::from_slice(response.body()).map_err(|_| invalid())?;
+    if !token.token_type.eq_ignore_ascii_case("bearer")
+        || token.expires_in == 0
+        || token.scope != format!("package:hexpm/{package}")
+        || token.access_token.is_empty()
+        || token.access_token.contains(char::is_whitespace)
+    {
+        return Err(invalid());
+    }
+    let mut authorization = http::HeaderValue::from_str(&format!("Bearer {}", token.access_token))
+        .map_err(|_| invalid())?;
+    authorization.set_sensitive(true);
+    Ok(WriteActionCredentials::WorkloadIdentity(authorization))
 }
 
 /// Create a device authorisation, kicking off the Hex oauth flow.

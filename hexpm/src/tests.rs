@@ -321,7 +321,11 @@ fn publish_docs_request() {
 #[test]
 fn publish_docs_response_success() {
     let response = make_response(201, vec![]);
-    crate::api_publish_docs_response(response).unwrap();
+    assert!(
+        crate::api_publish_docs_response(response)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -796,12 +800,32 @@ fn publish_package_request_replace() {
 
 #[test]
 fn publish_package_response_success() {
-    let response = make_response(201, vec![]);
-    let result = crate::api_publish_package_response(response);
+    for status in [200, 201] {
+        let response = make_json_response(status, json!({"version":"1.0.0", "checksum":"abc"}));
+        assert!(
+            crate::api_publish_package_response(response)
+                .unwrap()
+                .is_none()
+        );
+    }
+}
 
-    match result {
-        Ok(()) => (),
-        result => panic!("expected Ok(()), got {result:?}"),
+#[test]
+fn malformed_staging_responses_are_not_published() {
+    for body in [
+        json!({"status":"staged"}),
+        json!({"status":"unknown"}),
+        json!({
+            "status":"staged",
+            "kind":"release",
+            "html_url":"https://hex.pm/dashboard/staged-releases/hexpm/wibble/1.2.3",
+            "expires_at":"2027-01-01T10:00:00Z\n",
+            "checksum":"package",
+            "approval_checksum":"combined",
+        }),
+    ] {
+        assert!(api_publish_package_response(make_json_response(201, body.clone())).is_err());
+        assert!(api_publish_docs_response(make_json_response(201, body)).is_err());
     }
 }
 
@@ -871,6 +895,34 @@ fn make_request_base_trailing_slash_is_optional() {
 
     let no_slash = make_request(no_slash, http::Method::GET, suffix);
     assert_eq!(no_slash.uri_ref().unwrap().path(), expect);
+}
+
+#[test]
+fn workload_identity_rejects_invalid_token_responses() {
+    let token = json!({
+        "access_token": "synthetic-token",
+        "token_type": "bearer",
+        "expires_in": 900,
+        "scope": "package:hexpm/wibble",
+    });
+    let credentials =
+        workload_identity_token_response("wibble", make_json_response(200, token.clone())).unwrap();
+    assert!(!format!("{credentials:?}").contains("synthetic-token"));
+
+    for (field, value) in [
+        ("access_token", json!("")),
+        ("access_token", json!("synthetic-token\n")),
+        ("token_type", json!("basic")),
+        ("expires_in", json!(0)),
+        ("scope", json!("package:hexpm/other")),
+        ("scope", json!("repository:hexpm")),
+    ] {
+        let mut invalid = token.clone();
+        invalid[field] = value;
+        let error = workload_identity_token_response("wibble", make_json_response(200, invalid))
+            .unwrap_err();
+        assert!(!error.summarise().contains("synthetic-token"));
+    }
 }
 
 #[test]

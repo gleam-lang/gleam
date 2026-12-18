@@ -20,7 +20,7 @@ ctrlc = { version = "3", features = ["termination"] }
 # Allow user to type in sensitive information without showing it in the shell
 rpassword = "7"
 # Async runtime
-tokio = { version = "1", features = ["rt", "rt-multi-thread"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "time"] }
 tracing-subscriber = { version = "0.3.23", features = ["fmt", "env-filter"] }
 # System trust store loading
 rustls-native-certs = "0.8"
@@ -69,6 +69,7 @@ xxhash-rust.workspace = true
 reqwest.workspace = true
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 erlang-consult = { path = "../erlang-consult" }
 pretty_assertions.workspace = true
 insta.workspace = true
