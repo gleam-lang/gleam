@@ -1,0 +1,41 @@
+---
+source: language-server/src/tests/action.rs
+expression: "fn used(fun: fn() -> Result(Int, Nil)) {\n  todo\n}\n\nfn side_effect() -> Nil {\n  todo\n}\n\nfn go() {\n  use <- used()\n\n  side_effect()\n  let _wobble = Nil\n\n  1\n}"
+---
+----- BEFORE ACTION
+fn used(fun: fn() -> Result(Int, Nil)) {
+  todo
+}
+
+fn side_effect() -> Nil {
+  todo
+}
+
+fn go() {
+  use <- used()
+
+  side_effect()
+  let _wobble = Nil
+
+  1
+  ↑
+}
+
+
+----- AFTER ACTION
+fn used(fun: fn() -> Result(Int, Nil)) {
+  todo
+}
+
+fn side_effect() -> Nil {
+  todo
+}
+
+fn go() {
+  use <- used()
+
+  side_effect()
+  let _wobble = Nil
+
+  Ok(1)
+}

@@ -1,0 +1,15 @@
+---
+source: language-server/src/tests/action.rs
+expression: "fn go() -> Result(Int, Nil) {\n Nil\n}"
+---
+----- BEFORE ACTION
+fn go() -> Result(Int, Nil) {
+ Nil
+ ↑  
+}
+
+
+----- AFTER ACTION
+fn go() -> Result(Int, Nil) {
+ Error(Nil)
+}
