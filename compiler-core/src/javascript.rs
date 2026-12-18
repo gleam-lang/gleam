@@ -106,6 +106,7 @@ pub struct Generator<'a> {
     /// Relative path to the module, surrounded in `"`s to make it a string, and with `\`s escaped
     /// to `\\`.
     src_path: EcoString,
+    hoisted_constants: Vec<EcoString>,
 }
 
 impl<'a, 'doc> Generator<'a> {
@@ -133,6 +134,7 @@ impl<'a, 'doc> Generator<'a> {
             line_numbers,
             module,
             src_path,
+            hoisted_constants: Vec::new(),
             tracker: UsageTracker::default(),
             module_scope: imbl::HashMap::new(),
             typescript,
@@ -948,11 +950,25 @@ impl<'a, 'doc> Generator<'a> {
             }
         }
 
+        let mut functions = vec![];
         for function in &self.module.definitions.functions {
             if let Some(definition) = self.module_function(arena, function) {
-                definitions.push(definition);
+                functions.push(definition);
             }
         }
+
+        // Constants hoisted out of functions are declared before them as
+        // uninitialised `let`s, which each function fills in with `??=`
+        // the first time it's called
+        if !self.hoisted_constants.is_empty() {
+            let declarations = self
+                .hoisted_constants
+                .iter()
+                .map(|name| docvec![arena, "let ", name.clone(), SEMICOLON_DOCUMENT]);
+            definitions.push(arena.join(declarations, LINE_DOCUMENT));
+        }
+
+        definitions.append(&mut functions);
 
         definitions
     }
@@ -1225,6 +1241,9 @@ impl<'a, 'doc> Generator<'a> {
             function.body.as_slice(),
             function.arguments.as_slice(),
         );
+
+        self.hoisted_constants
+            .append(&mut generator.hoisted_constants);
 
         Some(docvec![
             arena,

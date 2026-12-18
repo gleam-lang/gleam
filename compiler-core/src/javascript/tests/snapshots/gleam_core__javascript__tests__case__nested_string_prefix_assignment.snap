@@ -29,8 +29,10 @@ class Wibble extends $CustomType {
   }
 }
 
+let main$let$tmp;
+
 export function main() {
-  let tmp = new Wibble("wibble");
+  let tmp = main$let$tmp ??= new Wibble("wibble");
   let $ = tmp.wobble;
   if ($.charCodeAt(0) === 119) {
     let wibble = "w";

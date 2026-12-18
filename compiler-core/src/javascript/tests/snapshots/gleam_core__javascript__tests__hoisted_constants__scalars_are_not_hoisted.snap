@@ -1,0 +1,21 @@
+---
+source: compiler-core/src/javascript/tests/hoisted_constants.rs
+expression: "\n   pub fn main() {\n     let x = 1\n     let y = 2.0\n     let z = \"three\"\n     #(x, y, z)\n   }\n   "
+---
+----- SOURCE CODE
+
+   pub fn main() {
+     let x = 1
+     let y = 2.0
+     let z = "three"
+     #(x, y, z)
+   }
+   
+
+----- COMPILED JAVASCRIPT
+export function main() {
+  let x = 1;
+  let y = 2.0;
+  let z = "three";
+  return [x, y, z];
+}

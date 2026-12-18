@@ -49,8 +49,10 @@ class Wabble extends $CustomType {
   }
 }
 
+let main$let$tmp;
+
 export function main() {
-  let tmp = new Wibble(new Wobble(new Wabble([42, "wibble"])));
+  let tmp = main$let$tmp ??= new Wibble(new Wobble(new Wabble([42, "wibble"])));
   let $ = tmp[0].wabble.tuple[1];
   if ($.charCodeAt(0) === 119) {
     let wibble = "w";
