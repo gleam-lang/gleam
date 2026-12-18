@@ -1,0 +1,31 @@
+---
+source: language-server/src/tests/rename.rs
+expression: "\nimport wibble\n\npub fn main() {\n  let assert <<value:size(wibble.wobble)>> = <<1>>\n  value\n}\n"
+---
+----- BEFORE RENAME
+-- wibble.gleam
+pub const wobble = 8
+
+-- app.gleam
+
+import wibble
+
+pub fn main() {
+  let assert <<value:size(wibble.wobble)>> = <<1>>
+                                 ↑▔▔▔▔▔           
+  value
+}
+
+
+----- AFTER RENAME
+-- wibble.gleam
+pub const wubble = 8
+
+-- app.gleam
+
+import wibble
+
+pub fn main() {
+  let assert <<value:size(wibble.wubble)>> = <<1>>
+  value
+}

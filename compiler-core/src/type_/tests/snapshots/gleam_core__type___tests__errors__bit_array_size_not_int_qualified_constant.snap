@@ -1,0 +1,29 @@
+---
+source: compiler-core/src/type_/tests/errors.rs
+expression: "import wibble\n\npub fn main() {\n  case <<1>> { <<_:size(wibble.wobble)>> -> Nil }\n}"
+---
+----- SOURCE CODE
+-- wibble.gleam
+pub const wobble = 2.0
+
+-- main.gleam
+import wibble
+
+pub fn main() {
+  case <<1>> { <<_:size(wibble.wobble)>> -> Nil }
+}
+
+----- ERROR
+error: Type mismatch
+  ┌─ /src/one/two.gleam:4:25
+  │
+4 │   case <<1>> { <<_:size(wibble.wobble)>> -> Nil }
+  │                         ^^^^^^^^^^^^^
+
+Expected type:
+
+    Int
+
+Found type:
+
+    Float

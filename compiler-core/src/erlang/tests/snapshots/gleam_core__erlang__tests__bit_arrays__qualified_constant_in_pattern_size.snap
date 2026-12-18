@@ -1,0 +1,40 @@
+---
+source: compiler-core/src/erlang/tests/bit_arrays.rs
+expression: "\nimport wibble\n\npub fn go(data) {\n  let assert <<value:size(wibble.wobble)>> = data\n  value\n}\n"
+---
+----- SOURCE CODE
+
+import wibble
+
+pub fn go(data) {
+  let assert <<value:size(wibble.wobble)>> = data
+  value
+}
+
+
+----- COMPILED ERLANG
+-module(my@mod).
+-compile([no_auto_import, nowarn_ignored, nowarn_unused_vars, nowarn_unused_function, nowarn_nomatch, inline]).
+-export([go/1]).
+
+-spec go(bitstring()) -> integer().
+go(Data) ->
+    case Data of
+        <<Value:8>> ->
+            Value;
+
+        _value ->
+            erlang:error(#{
+                gleam_error => let_assert,
+                message => ~"Pattern match failed, no pattern matched the value.",
+                file => ~"project/test/my/mod.gleam",
+                module => ~"my/mod",
+                function => ~"go",
+                line => 5,
+                value => _value,
+                start => 36,
+                'end' => 83,
+                pattern_start => 47,
+                pattern_end => 76
+            })
+    end.
