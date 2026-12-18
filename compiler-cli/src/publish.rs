@@ -1099,7 +1099,7 @@ impl<'a> ReleaseSource<'a> {
             .filter(|tag| valid_path(tag));
         let directory = repository
             .path()
-            .map(|path| path.trim_end_matches('/'))
+            .map(|path| path.trim_matches('/'))
             .filter(|path| valid_path(path));
         Some(Self {
             url: root.to_string(),
@@ -1266,7 +1266,7 @@ fn repository_metadata() {
             user: "acme".into(),
             repo: "project".into(),
             tag_prefix: Some("demo-".into()),
-            path: Some("packages/demo".into()),
+            path: Some("/packages/demo/".into()),
         }),
         ..PackageConfig::default()
     };
