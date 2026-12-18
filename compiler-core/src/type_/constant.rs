@@ -295,13 +295,15 @@ impl<'expression_typer, 'env, 'module> ConstantTyper<'expression_typer, 'env, 'm
                                 label: label.clone(),
                             });
                         } else {
-                            self.typer.problems.error(self.typer.unknown_field_error(
-                                field_map.fields.keys().cloned().collect(),
-                                expected_type,
-                                argument.location,
-                                label.clone(),
-                                FieldAccessUsage::Other,
-                            ));
+                            self.typer
+                                .problems
+                                .error(self.typer.environment.unknown_field_error(
+                                    field_map.fields.keys().cloned().collect(),
+                                    expected_type,
+                                    argument.location,
+                                    label.clone(),
+                                    FieldAccessUsage::Other,
+                                ));
                         }
 
                         return self.new_invalid_constant(location);

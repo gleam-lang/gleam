@@ -86,7 +86,7 @@ use crate::{
     },
 };
 use bitvec::{order::Msb0, slice::BitSlice, vec::BitVec, view::BitView};
-use ecow::EcoString;
+use ecow::{EcoString, eco_format};
 use id_arena::{Arena, Id};
 use itertools::Itertools;
 use num_bigint::{BigInt, Sign};
@@ -1960,7 +1960,9 @@ impl Offset {
                 VariableUsage::PatternSegment(segment_name, read_action) => {
                     references.push((segment_name, read_action));
                 }
-                VariableUsage::OutsideVariable(..) => {}
+                VariableUsage::OutsideVariable(..)
+                | VariableUsage::ModuleSelect { .. }
+                | VariableUsage::FieldAccess { .. } => {}
             }
         }
 
@@ -2058,7 +2060,9 @@ impl ReadSize {
                 VariableUsage::PatternSegment(segment_value, read_action) => {
                     references.push((segment_value, read_action));
                 }
-                VariableUsage::OutsideVariable(..) => (),
+                VariableUsage::OutsideVariable(..)
+                | VariableUsage::ModuleSelect { .. }
+                | VariableUsage::FieldAccess { .. } => (),
             },
 
             ReadSize::BinaryOperator { left, right, .. } => {
@@ -2075,7 +2079,9 @@ impl ReadSize {
             ReadSize::ConstantBits(value) => *value < BigInt::ZERO,
             ReadSize::VariableBits { variable, .. } => match variable.as_ref() {
                 VariableUsage::PatternSegment(_, read_action) => read_action.signed,
-                VariableUsage::OutsideVariable(_) => true,
+                VariableUsage::OutsideVariable(_)
+                | VariableUsage::ModuleSelect { .. }
+                | VariableUsage::FieldAccess { .. } => true,
             },
             ReadSize::BinaryOperator {
                 left,
@@ -2098,12 +2104,33 @@ pub enum VariableUsage {
     PatternSegment(EcoString, ReadAction),
     /// A variable defined somewhere else
     OutsideVariable(EcoString),
+    /// A constant from an imported module: `module_alias.label`.
+    ModuleSelect {
+        module_alias: EcoString,
+        label: EcoString,
+    },
+    /// A field of a record defined somewhere else: `container.label`.
+    FieldAccess {
+        container: Box<VariableUsage>,
+        label: EcoString,
+    },
 }
 
 impl VariableUsage {
-    pub fn name(&self) -> &EcoString {
+    /// The variable as it's written in the source code, for example
+    /// `wibble.wobble`. Used to sort variables so the generated code is stable.
+    pub fn path(&self) -> EcoString {
         match self {
-            VariableUsage::PatternSegment(name, _) | VariableUsage::OutsideVariable(name) => name,
+            VariableUsage::PatternSegment(name, _) | VariableUsage::OutsideVariable(name) => {
+                name.clone()
+            }
+            VariableUsage::ModuleSelect {
+                module_alias,
+                label,
+            } => eco_format!("{module_alias}.{label}"),
+            VariableUsage::FieldAccess { container, label } => {
+                eco_format!("{}.{label}", container.path())
+            }
         }
     }
 }
@@ -4157,6 +4184,35 @@ fn segment_size(
     }
 }
 
+/// A value used in a segment size that comes from outside the pattern: a
+/// variable, a field of a record, or a constant from an imported module.
+/// Record fields can't come from the pattern itself, as segments are never
+/// records.
+///
+fn outside_value(size: &TypedBitArraySize) -> VariableUsage {
+    match size {
+        BitArraySize::Variable { name, .. } => VariableUsage::OutsideVariable(name.clone()),
+        BitArraySize::ModuleSelect {
+            module_alias,
+            label,
+            ..
+        } => VariableUsage::ModuleSelect {
+            module_alias: module_alias.clone(),
+            label: label.clone(),
+        },
+        BitArraySize::FieldAccess {
+            container, label, ..
+        } => VariableUsage::FieldAccess {
+            container: Box::new(outside_value(container)),
+            label: label.clone(),
+        },
+        BitArraySize::Block { inner, .. } => outside_value(inner),
+        BitArraySize::Int { .. } | BitArraySize::BinaryOperator { .. } => {
+            panic!("record field access on an int made it through type checking")
+        }
+    }
+}
+
 fn bit_array_size(
     unit: u8,
     pattern_variables: &HashMap<EcoString, ReadAction>,
@@ -4173,6 +4229,12 @@ fn bit_array_size(
             };
             ReadSize::VariableBits {
                 variable: Box::new(variable),
+                unit,
+            }
+        }
+        BitArraySize::FieldAccess { .. } | BitArraySize::ModuleSelect { .. } => {
+            ReadSize::VariableBits {
+                variable: Box::new(outside_value(size)),
                 unit,
             }
         }

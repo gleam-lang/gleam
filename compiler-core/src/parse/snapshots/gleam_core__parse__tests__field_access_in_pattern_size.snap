@@ -1,0 +1,96 @@
+---
+source: compiler-core/src/parse/tests.rs
+expression: "let assert <<payload:size(wibble.wobble)>> = <<>>"
+---
+[
+    Assignment(
+        Assignment {
+            location: SrcSpan {
+                start: 0,
+                end: 49,
+            },
+            value: BitArray {
+                location: SrcSpan {
+                    start: 45,
+                    end: 49,
+                },
+                segments: [],
+            },
+            pattern: BitArray {
+                location: SrcSpan {
+                    start: 11,
+                    end: 42,
+                },
+                segments: [
+                    BitArraySegment {
+                        location: SrcSpan {
+                            start: 13,
+                            end: 40,
+                        },
+                        value: Variable {
+                            location: SrcSpan {
+                                start: 13,
+                                end: 20,
+                            },
+                            name: "payload",
+                            type_: (),
+                            origin: VariableOrigin {
+                                syntax: Variable(
+                                    "payload",
+                                ),
+                                declaration: LetPattern,
+                            },
+                        },
+                        options: [
+                            Size {
+                                location: SrcSpan {
+                                    start: 21,
+                                    end: 40,
+                                },
+                                value: BitArraySize(
+                                    FieldAccess {
+                                        location: SrcSpan {
+                                            start: 26,
+                                            end: 39,
+                                        },
+                                        label_location: SrcSpan {
+                                            start: 33,
+                                            end: 39,
+                                        },
+                                        label: "wobble",
+                                        index: None,
+                                        container: Variable {
+                                            location: SrcSpan {
+                                                start: 26,
+                                                end: 32,
+                                            },
+                                            name: "wibble",
+                                            constructor: None,
+                                            type_: (),
+                                        },
+                                        type_: (),
+                                    },
+                                ),
+                                short_form: false,
+                            },
+                        ],
+                        type_: (),
+                    },
+                ],
+            },
+            kind: Assert {
+                location: SrcSpan {
+                    start: 0,
+                    end: 10,
+                },
+                assert_keyword_start: 4,
+                message: None,
+            },
+            compiled_case: CompiledCase {
+                tree: Fail,
+                subject_variables: [],
+            },
+            annotation: None,
+        },
+    ),
+]
