@@ -1,0 +1,21 @@
+---
+source: compiler-core/src/javascript/tests/hoisted_constants.rs
+expression: "\n   pub fn main() {\n     let x = []\n     let y = True\n     #(x, y)\n   }\n   "
+---
+----- SOURCE CODE
+
+   pub fn main() {
+     let x = []
+     let y = True
+     #(x, y)
+   }
+   
+
+----- COMPILED JAVASCRIPT
+import { List$Empty$const as $List$Empty$const } from "../gleam.mjs";
+
+export function main() {
+  let x = $List$Empty$const;
+  let y = true;
+  return [x, y];
+}

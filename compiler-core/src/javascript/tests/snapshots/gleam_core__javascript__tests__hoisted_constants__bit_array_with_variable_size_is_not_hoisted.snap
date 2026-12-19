@@ -1,0 +1,19 @@
+---
+source: compiler-core/src/javascript/tests/hoisted_constants.rs
+expression: "\npub fn go(n) {\n  let bits = <<1:size(n)>>\n  bits\n}\n"
+---
+----- SOURCE CODE
+
+pub fn go(n) {
+  let bits = <<1:size(n)>>
+  bits
+}
+
+
+----- COMPILED JAVASCRIPT
+import { toBitArray, sizedInt } from "../gleam.mjs";
+
+export function go(n) {
+  let bits = toBitArray([sizedInt(1, n, true)]);
+  return bits;
+}

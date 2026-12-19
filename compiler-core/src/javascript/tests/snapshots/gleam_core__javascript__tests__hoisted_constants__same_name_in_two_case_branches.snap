@@ -1,0 +1,33 @@
+---
+source: compiler-core/src/javascript/tests/hoisted_constants.rs
+expression: "\npub fn go(x) {\n    case x {\n        1 -> {\n            let y = #(1)\n            y\n        }\n        _ -> {\n            let y = #(2)\n            y\n        }\n    }\n}\n"
+---
+----- SOURCE CODE
+
+pub fn go(x) {
+    case x {
+        1 -> {
+            let y = #(1)
+            y
+        }
+        _ -> {
+            let y = #(2)
+            y
+        }
+    }
+}
+
+
+----- COMPILED JAVASCRIPT
+let go$let$y;
+let go$let$y$1;
+
+export function go(x) {
+  if (x === 1) {
+    let y = go$let$y ??= [1];
+    return y;
+  } else {
+    let y = go$let$y$1 ??= [2];
+    return y;
+  }
+}
