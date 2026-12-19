@@ -1,0 +1,54 @@
+---
+source: compiler-core/src/javascript/tests/bit_arrays.rs
+expression: "\npub type Header {\n  Header(kind: Int, length: Int)\n}\n\npub fn run(header: Header, data) {\n  let assert <<x:bytes-size(header.length), rest:bits>> = data\n  #(x, rest)\n}\n"
+---
+----- SOURCE CODE
+
+pub type Header {
+  Header(kind: Int, length: Int)
+}
+
+pub fn run(header: Header, data) {
+  let assert <<x:bytes-size(header.length), rest:bits>> = data
+  #(x, rest)
+}
+
+
+----- COMPILED JAVASCRIPT
+import { CustomType as $CustomType, makeError, bitArraySlice } from "../gleam.mjs";
+
+const FILEPATH = "src/module.gleam";
+
+export class Header extends $CustomType {
+  constructor(kind, length) {
+    super();
+    this.kind = kind;
+    this.length = length;
+  }
+}
+export const Header$Header = (kind, length) => new Header(kind, length);
+export const Header$isHeader = (value) => value instanceof Header;
+export const Header$Header$kind = (value) => value.kind;
+export const Header$Header$0 = (value) => value.kind;
+export const Header$Header$length = (value) => value.length;
+export const Header$Header$1 = (value) => value.length;
+
+export function run(header, data) {
+  let x;
+  let rest;
+  if (header.length * 8 >= 0 && data.bitSize >= header.length * 8) {
+    x = bitArraySlice(data, 0, header.length * 8);
+    rest = bitArraySlice(data, header.length * 8);
+  } else {
+    throw makeError(
+      "let_assert",
+      FILEPATH,
+      "my/mod",
+      7,
+      "run",
+      "Pattern match failed, no pattern matched the value.",
+      { value: data, start: 92, end: 152, pattern_start: 103, pattern_end: 145 }
+    )
+  }
+  return [x, rest];
+}

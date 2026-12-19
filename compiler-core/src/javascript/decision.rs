@@ -15,7 +15,7 @@ use crate::{
     javascript::{
         TypeVariant, bool,
         expression::{eco_string_int, string},
-        maybe_escape_property,
+        maybe_escape_identifier, maybe_escape_property,
     },
     strings::{convert_string_escape_chars, length_utf16},
 };
@@ -1828,13 +1828,15 @@ impl<'generator, 'module, 'a, 'doc> Variables<'generator, 'module, 'a, 'doc> {
         for (variable, times) in offset
             .variables
             .iter()
-            .sorted_by(|(one, _), (other, _)| one.name().cmp(other.name()))
+            .sorted_by_key(|(variable, _)| variable.path())
         {
             let mut variable = match variable {
                 VariableUsage::PatternSegment(segment_name, _) => self
                     .get_segment_value(arena, segment_name)
                     .expect("segment referenced in a check before being created"),
-                VariableUsage::OutsideVariable(name) => self.local_var(name).to_doc(arena),
+                VariableUsage::OutsideVariable(_)
+                | VariableUsage::ModuleSelect { .. }
+                | VariableUsage::FieldAccess { .. } => self.outside_value_to_doc(arena, variable),
             };
             if *times != 1 {
                 variable = variable
@@ -1879,6 +1881,38 @@ impl<'generator, 'module, 'a, 'doc> Variables<'generator, 'module, 'a, 'doc> {
     /// remaining bits/bytes") this returns a document representing that size.
     /// Otherwise it returns an empty document.
     ///
+    /// Prints a variable used in a segment size. Pattern segments are printed
+    /// as the local variable they're bound to, the same as variables from
+    /// outside the pattern.
+    ///
+    fn outside_value_to_doc(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        variable: &VariableUsage,
+    ) -> Document<'a, 'doc> {
+        match variable {
+            VariableUsage::PatternSegment(name, _) | VariableUsage::OutsideVariable(name) => {
+                self.local_var(name).to_doc(arena)
+            }
+            VariableUsage::ModuleSelect {
+                module_alias,
+                label,
+            } => docvec![
+                arena,
+                DOLLAR_DOCUMENT,
+                module_alias.clone(),
+                DOT_DOCUMENT,
+                maybe_escape_identifier(label)
+            ],
+            VariableUsage::FieldAccess { container, label } => docvec![
+                arena,
+                self.outside_value_to_doc(arena, container),
+                DOT_DOCUMENT,
+                maybe_escape_property(label)
+            ],
+        }
+    }
+
     fn read_size_to_doc(
         &mut self,
         arena: &'doc DocumentArena<'a, 'doc>,
@@ -1887,9 +1921,9 @@ impl<'generator, 'module, 'a, 'doc> Variables<'generator, 'module, 'a, 'doc> {
         match size {
             ReadSize::ConstantBits(value) => Some(value.clone().to_doc(arena)),
             ReadSize::VariableBits { variable, unit } => {
-                let variable = self.local_var(variable.name());
+                let variable = self.outside_value_to_doc(arena, variable);
                 Some(if *unit == 1 {
-                    variable.to_doc(arena)
+                    variable
                 } else {
                     docvec![arena, variable, SPACE_TIMES_SPACE_DOCUMENT, *unit as i64]
                 })

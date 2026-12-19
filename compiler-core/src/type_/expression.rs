@@ -1549,6 +1549,7 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
         // We only use the module if the variable has no field with this label
         // and the module has a value with it.
         let has_field = self
+            .environment
             .record_accessors(&variable.type_)
             .is_some_and(|(_, fields)| fields.contains_key(label));
 
@@ -2804,52 +2805,6 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
 
     /// The fields a record type has, and the fields its inferred variant has.
     /// Returns `None` if the type can't have fields.
-    fn record_accessors(
-        &self,
-        record_type: &Arc<Type>,
-    ) -> Option<(&AccessorsMap, &HashMap<EcoString, RecordAccessor>)> {
-        match collapse_links(record_type.clone()).as_ref() {
-            // A type in the current module which may have fields
-            Type::Named {
-                module,
-                name,
-                inferred_variant,
-                ..
-            } if module == &self.environment.current_module => {
-                self.environment.accessors.get(name).map(|accessors_map| {
-                    (
-                        accessors_map,
-                        accessors_map.accessors_for_variant(*inferred_variant),
-                    )
-                })
-            }
-
-            // A type in another module which may have fields
-            Type::Named {
-                module,
-                name,
-                inferred_variant,
-                ..
-            } => self
-                .environment
-                .importable_modules
-                .get(module)
-                .and_then(|module| module.accessors.get(name))
-                .filter(|a| {
-                    a.publicity.is_importable() || module == &self.environment.current_module
-                })
-                .map(|accessors_map| {
-                    (
-                        accessors_map,
-                        accessors_map.accessors_for_variant(*inferred_variant),
-                    )
-                }),
-
-            // Non-named types do not have fields
-            Type::Fn { .. } | Type::Var { .. } | Type::Tuple { .. } => None,
-        }
-    }
-
     pub(crate) fn infer_known_record_access(
         &mut self,
         record_type: Arc<Type>,
@@ -2865,9 +2820,16 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
         }
 
         let unknown_field = |fields| {
-            self.unknown_field_error(fields, record_type.clone(), location, label.clone(), usage)
+            self.environment.unknown_field_error(
+                fields,
+                record_type.clone(),
+                location,
+                label.clone(),
+                usage,
+            )
         };
         let (accessors_map, variant_accessors) = self
+            .environment
             .record_accessors(&record_type)
             .ok_or_else(|| unknown_field(vec![]))?;
 
@@ -3093,7 +3055,7 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
                 });
             } else {
                 // Otherwise, it's just an unknown field!
-                self.problems.error(self.unknown_field_error(
+                self.problems.error(self.environment.unknown_field_error(
                     variant.field_names(),
                     record_type.clone(),
                     *location,
@@ -3397,52 +3359,6 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
                 constructed_variant: name,
             },
         })
-    }
-
-    pub(crate) fn unknown_field_error(
-        &self,
-        fields: Vec<EcoString>,
-        record_type: Arc<Type>,
-        location: SrcSpan,
-        label: EcoString,
-        usage: FieldAccessUsage,
-    ) -> Error {
-        let error = |unknown_field| Error::UnknownRecordField {
-            usage,
-            type_: record_type.clone(),
-            location,
-            label: label.clone(),
-            fields,
-            unknown_field,
-        };
-
-        let Type::Named {
-            module,
-            name,
-            inferred_variant,
-            ..
-        } = record_type.deref()
-        else {
-            return error(UnknownField::NoFields);
-        };
-
-        let all_fields = self.environment.get_type_variants_fields(module, name);
-
-        if all_fields.is_empty() {
-            return error(UnknownField::NoFields);
-        }
-
-        if !all_fields.iter().contains(&&label) {
-            return error(UnknownField::TrulyUnknown);
-        }
-
-        // If we know the variant, the field must exist on a different
-        // variant from the one we have inferred.
-        if inferred_variant.is_some() {
-            error(UnknownField::AppearsInAnImpossibleVariant)
-        } else {
-            error(UnknownField::AppearsInAVariant)
-        }
     }
 
     pub(crate) fn infer_value_constructor(

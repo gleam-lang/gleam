@@ -193,6 +193,98 @@ fn bit_array_size_not_int_variable() {
     assert_error!("let a = 2.0 case <<1>> { <<1:size(a)>> -> a }");
 }
 
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn bit_array_size_module_constant_not_int() {
+    assert_module_error!(
+        ("wibble", r#"pub const size = "2""#),
+        "
+import wibble
+
+pub fn main(data) {
+  let assert <<x:size(wibble.size)>> = data
+  x
+}
+"
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn bit_array_size_unknown_module_value() {
+    assert_module_error!(
+        ("wibble", "pub const size = 2"),
+        "
+import wibble
+
+pub fn main(data) {
+  let assert <<x:size(wibble.length)>> = data
+  x
+}
+"
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn bit_array_size_unknown_module() {
+    assert_module_error!(
+        "
+pub fn main(data) {
+  let assert <<x:size(wibble.size)>> = data
+  x
+}
+"
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn bit_array_size_unknown_record_field() {
+    assert_module_error!(
+        "
+pub type Header {
+  Header(length: Int)
+}
+
+pub fn main(header: Header, data) {
+  let assert <<x:size(header.lenght)>> = data
+  x
+}
+"
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn bit_array_size_record_field_not_int() {
+    assert_module_error!(
+        "
+pub type Header {
+  Header(name: String)
+}
+
+pub fn main(header: Header, data) {
+  let assert <<x:size(header.name)>> = data
+  x
+}
+"
+    );
+}
+
+// https://github.com/gleam-lang/gleam/issues/5607
+#[test]
+fn bit_array_size_field_access_on_int() {
+    assert_module_error!(
+        "
+pub fn main(length: Int, data) {
+  let assert <<x:size(length.value)>> = data
+  x
+}
+"
+    );
+}
+
 #[test]
 fn bit_array_float_size() {
     // float given invalid size

@@ -2155,6 +2155,10 @@ where
             constructor,
             type_,
         } => v.visit_typed_bit_array_size_variable(location, name, constructor, type_),
+        BitArraySize::FieldAccess { container, .. } => {
+            v.visit_typed_pattern_bit_array_size(container)
+        }
+        BitArraySize::ModuleSelect { .. } => {}
         BitArraySize::BinaryOperator { left, right, .. } => {
             v.visit_typed_pattern_bit_array_size(left);
             v.visit_typed_pattern_bit_array_size(right);

@@ -1,0 +1,29 @@
+---
+source: compiler-core/src/type_/tests/exhaustiveness.rs
+expression: "pub type Header {\n  Header(length: Int)\n}\n\npub fn main(header: Header) {\n  let bit_array = <<>>\n  case bit_array {\n    <<a:size(header.length), _:size(16)>> -> a\n    <<_:size(header.length), b:size(8)-unit(2)>> -> b\n    _ -> 2\n  }\n}"
+---
+----- SOURCE CODE
+pub type Header {
+  Header(length: Int)
+}
+
+pub fn main(header: Header) {
+  let bit_array = <<>>
+  case bit_array {
+    <<a:size(header.length), _:size(16)>> -> a
+    <<_:size(header.length), b:size(8)-unit(2)>> -> b
+    _ -> 2
+  }
+}
+
+----- WARNING
+warning: Unreachable pattern
+  ┌─ /src/warning/wrn.gleam:9:5
+  │
+9 │     <<_:size(header.length), b:size(8)-unit(2)>> -> b
+  │     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+This pattern cannot be reached as a previous pattern matches the same
+values.
+
+Hint: It can be safely removed.
