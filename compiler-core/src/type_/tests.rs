@@ -23,6 +23,7 @@ use camino::Utf8PathBuf;
 mod accessors;
 mod assert;
 mod assignments;
+mod callback_return_type;
 mod conditional_compilation;
 mod custom_types;
 mod dead_code_detection;
