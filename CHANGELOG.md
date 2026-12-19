@@ -74,6 +74,10 @@
   JavaScript target.
   ([rebecca](https://tangled.org/becca.monster))
 
+- The error message for top-level function calls is now the same as top-level 
+  function calls on the right-hand of const assignment.
+  ([jamesdolan16](https://github.com/jamesdolan16))
+
 ### Build tool
 
 - `gleam publish` and `gleam export hex-tarball` now include the repository URL,
