@@ -11,6 +11,7 @@ use gleam_core::{
     docs, io,
     paths::ProjectPaths,
     type_::ModuleFunction,
+    version,
 };
 use serde::{Deserialize, Serialize};
 use std::process::Command;
@@ -355,7 +356,7 @@ fn system_information_as_json(system: SystemInformation) -> String {
 
 fn system_gleam_information() -> Option<VersionInformation> {
     Some(VersionInformation {
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: version::COMPILER_VERSION.into(),
         location: env::current_exe().ok()?,
     })
 }
