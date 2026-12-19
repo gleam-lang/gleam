@@ -4164,10 +4164,23 @@ where
 
     fn parse_bit_array_size_unit(&mut self) -> Result<BitArraySize<()>, ParseError> {
         match self.token0.take() {
-            Some((start, Token::Name { name }, end)) => {
+            Some((start, Token::Name { name }, name_end)) => {
                 self.advance();
+                // Check if it has a qualified name like module.name
+                let (module, name, end) = if self.maybe_one(&Token::Dot).is_some() {
+                    let (_, name_after_dot, end) =
+                        self.expect_name(IncorrectNamePosition::Variable)?;
+                    (
+                        Some((name, SrcSpan::new(start, name_end))),
+                        name_after_dot,
+                        end,
+                    )
+                } else {
+                    (None, name, name_end)
+                };
                 Ok(BitArraySize::Variable {
                     location: SrcSpan { start, end },
+                    module,
                     name,
                     constructor: None,
                     type_: (),

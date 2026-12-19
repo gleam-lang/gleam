@@ -15,7 +15,7 @@ use crate::{
     javascript::{
         TypeVariant, bool,
         expression::{eco_string_int, string},
-        maybe_escape_property,
+        maybe_escape_identifier, maybe_escape_property,
     },
     strings::{convert_string_escape_chars, length_utf16},
 };
@@ -1344,6 +1344,24 @@ impl<'generator, 'module, 'a, 'doc> Variables<'generator, 'module, 'a, 'doc> {
         self.expression_generator.local_var(name)
     }
 
+    fn outside_variable_to_doc(
+        &mut self,
+        arena: &'doc DocumentArena<'a, 'doc>,
+        module: &Option<EcoString>,
+        name: &EcoString,
+    ) -> Document<'a, 'doc> {
+        match module {
+            Some(module) => docvec![
+                arena,
+                DOLLAR_DOCUMENT,
+                module.clone(),
+                DOT_DOCUMENT,
+                maybe_escape_identifier(name)
+            ],
+            None => self.local_var(name).to_doc(arena),
+        }
+    }
+
     fn next_local_var(&mut self, name: &EcoString) -> EcoString {
         self.expression_generator.next_local_var(name)
     }
@@ -1834,7 +1852,9 @@ impl<'generator, 'module, 'a, 'doc> Variables<'generator, 'module, 'a, 'doc> {
                 VariableUsage::PatternSegment(segment_name, _) => self
                     .get_segment_value(arena, segment_name)
                     .expect("segment referenced in a check before being created"),
-                VariableUsage::OutsideVariable(name) => self.local_var(name).to_doc(arena),
+                VariableUsage::OutsideVariable { module, name } => {
+                    self.outside_variable_to_doc(arena, module, name)
+                }
             };
             if *times != 1 {
                 variable = variable
@@ -1887,9 +1907,14 @@ impl<'generator, 'module, 'a, 'doc> Variables<'generator, 'module, 'a, 'doc> {
         match size {
             ReadSize::ConstantBits(value) => Some(value.clone().to_doc(arena)),
             ReadSize::VariableBits { variable, unit } => {
-                let variable = self.local_var(variable.name());
+                let variable = match variable.as_ref() {
+                    VariableUsage::PatternSegment(name, _) => self.local_var(name).to_doc(arena),
+                    VariableUsage::OutsideVariable { module, name } => {
+                        self.outside_variable_to_doc(arena, module, name)
+                    }
+                };
                 Some(if *unit == 1 {
-                    variable.to_doc(arena)
+                    variable
                 } else {
                     docvec![arena, variable, SPACE_TIMES_SPACE_DOCUMENT, *unit as i64]
                 })

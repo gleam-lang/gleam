@@ -526,11 +526,12 @@ pub trait Visit<'ast> {
     fn visit_typed_bit_array_size_variable(
         &mut self,
         location: &'ast SrcSpan,
+        module: &'ast Option<(EcoString, SrcSpan)>,
         name: &'ast EcoString,
         constructor: &'ast Option<Box<ValueConstructor>>,
         type_: &'ast Arc<Type>,
     ) {
-        visit_typed_bit_array_size_variable(self, location, name, constructor, type_);
+        visit_typed_bit_array_size_variable(self, location, module, name, constructor, type_);
     }
 
     fn visit_typed_pattern_assign(
@@ -2151,10 +2152,11 @@ where
         } => v.visit_typed_bit_array_size_int(location, string_value, int_value),
         BitArraySize::Variable {
             location,
+            module,
             name,
             constructor,
             type_,
-        } => v.visit_typed_bit_array_size_variable(location, name, constructor, type_),
+        } => v.visit_typed_bit_array_size_variable(location, module, name, constructor, type_),
         BitArraySize::BinaryOperator { left, right, .. } => {
             v.visit_typed_pattern_bit_array_size(left);
             v.visit_typed_pattern_bit_array_size(right);
@@ -2176,6 +2178,7 @@ pub fn visit_typed_bit_array_size_int<'a, V>(
 pub fn visit_typed_bit_array_size_variable<'a, V>(
     _v: &mut V,
     _location: &'a SrcSpan,
+    _module: &'a Option<(EcoString, SrcSpan)>,
     _name: &'a EcoString,
     _constructor: &'a Option<Box<ValueConstructor>>,
     _type_: &'a Arc<Type>,

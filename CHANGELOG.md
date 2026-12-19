@@ -74,6 +74,10 @@
   JavaScript target.
   ([rebecca](https://tangled.org/becca.monster))
 
+- Qualified constants can now be referenced inside a bit array size segment
+  pattern.
+  ([Leo Oliveira](https://github.com/13dev))
+
 ### Build tool
 
 - `gleam publish` and `gleam export hex-tarball` now include the repository URL,

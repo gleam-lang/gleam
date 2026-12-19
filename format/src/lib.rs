@@ -3209,7 +3209,10 @@ impl<'a, 'doc> Formatter<'a> {
     ) -> Document<'a, 'doc> {
         match size {
             BitArraySize::Int { value, .. } => self.int(arena, value),
-            BitArraySize::Variable { name, .. } => name.to_doc(arena),
+            BitArraySize::Variable { module, name, .. } => match module {
+                Some((module_name, _)) => docvec![arena, module_name, DOT_DOCUMENT, name],
+                None => name.to_doc(arena),
+            },
             BitArraySize::BinaryOperator {
                 left,
                 right,

@@ -129,22 +129,56 @@ pub fn reference_for_ast_node(
             constructor,
             location,
             name,
+            module,
             ..
         })) => constructor
             .as_ref()
-            .and_then(|constructor| match &constructor.variant {
+            .map(|constructor| match &constructor.variant {
                 ValueConstructorVariant::LocalVariable {
                     location: definition_location,
                     origin,
-                } => Some(Referenced::LocalVariable {
+                } => Referenced::LocalVariable {
                     definition_location: *definition_location,
                     location: *location,
                     origin: Some(origin.clone()),
                     name: name.clone(),
-                }),
-                ValueConstructorVariant::ModuleConstant { .. }
-                | ValueConstructorVariant::ModuleFn { .. }
-                | ValueConstructorVariant::Record { .. } => None,
+                },
+                ValueConstructorVariant::ModuleConstant {
+                    module: definition_module,
+                    name: definition_name,
+                    ..
+                }
+                | ValueConstructorVariant::ModuleFn {
+                    module: definition_module,
+                    name: definition_name,
+                    ..
+                }
+                | ValueConstructorVariant::Record {
+                    module: definition_module,
+                    name: definition_name,
+                    ..
+                } => {
+                    // The location of just the name part. It is computed from
+                    // the end as there might be whitespace around the `.`
+                    let name_location =
+                        SrcSpan::new(location.end - name.len() as u32, location.end);
+                    let name_kind = match constructor.variant {
+                        ValueConstructorVariant::Record { .. } => Named::CustomTypeVariant,
+                        _ => Named::Function,
+                    };
+                    let target_kind = match module {
+                        Some(_) => RenameTarget::Qualified,
+                        None => RenameTarget::Unqualified,
+                    };
+                    Referenced::ModuleValue {
+                        module: definition_module.clone(),
+                        name: definition_name.clone(),
+                        location: name_location,
+                        name_start: name_location.start,
+                        name_kind,
+                        target_kind,
+                    }
+                }
             }),
         Located::Pattern(Pattern::Assign { location, name, .. }) => {
             Some(Referenced::LocalVariable {
@@ -1109,6 +1143,7 @@ impl<'ast> Visit<'ast> for FindVariableReferences {
     fn visit_typed_bit_array_size_variable(
         &mut self,
         location: &'ast SrcSpan,
+        _module: &'ast Option<(EcoString, SrcSpan)>,
         _name: &'ast EcoString,
         constructor: &'ast Option<Box<ValueConstructor>>,
         _type_: &'ast std::sync::Arc<Type>,
