@@ -34,6 +34,8 @@ toml_edit = "0"
 fslock = "0"
 # Provides a way to determine if two files are the same using filesystem node ids
 same-file = "1"
+# Helper for determining paths of system programs
+which = "8.0.7"
 # Creation of zip files
 zip = { version = "9", features = ["deflate"], default-features = false }
 
