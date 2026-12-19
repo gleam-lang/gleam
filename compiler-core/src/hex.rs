@@ -4,8 +4,13 @@
 #[cfg(test)]
 mod tests;
 
-use std::io::Read;
-
+use crate::{
+    Error, Result, config,
+    error::{FileIoAction, FileIoCause, FileKind},
+    io::{FileReader, FileSystemReader, FileSystemWriter, HttpClient},
+    manifest::{Base16Checksum, ManifestPackage, ManifestPackageSource},
+    paths::{self, ProjectPaths},
+};
 use camino::Utf8Path;
 use clap::ValueEnum;
 use debug_ignore::DebugIgnore;
@@ -15,15 +20,8 @@ use flate2::read::GzDecoder;
 use futures::future;
 use hexpm::{ApiError, WriteActionCredentials, version::Version};
 use itertools::Itertools;
+use std::io::Read;
 use strum::{EnumString, VariantNames};
-use tar::Archive;
-
-use crate::{
-    Error, Result, config,
-    io::{FileSystemReader, FileSystemWriter, HttpClient, TarUnpacker, WrappedReader},
-    manifest::{Base16Checksum, ManifestPackage, ManifestPackageSource},
-    paths::{self, ProjectPaths},
-};
 
 pub const HEXPM_PUBLIC_KEY: &[u8] = b"-----BEGIN PUBLIC KEY-----
 MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApqREcFDt5vV21JVe2QNB
@@ -200,7 +198,6 @@ pub struct Downloader {
     fs_reader: DebugIgnore<Box<dyn FileSystemReader>>,
     fs_writer: DebugIgnore<Box<dyn FileSystemWriter>>,
     http: DebugIgnore<Box<dyn HttpClient>>,
-    untar: DebugIgnore<Box<dyn TarUnpacker>>,
     hex_config: hexpm::Config,
     credentials: DebugIgnore<Option<hexpm::Credentials>>,
     paths: ProjectPaths,
@@ -211,7 +208,6 @@ impl Downloader {
         fs_reader: Box<dyn FileSystemReader>,
         fs_writer: Box<dyn FileSystemWriter>,
         http: Box<dyn HttpClient>,
-        untar: Box<dyn TarUnpacker>,
         credentials: Option<hexpm::Credentials>,
         paths: ProjectPaths,
     ) -> Self {
@@ -219,7 +215,6 @@ impl Downloader {
             fs_reader: DebugIgnore(fs_reader),
             fs_writer: DebugIgnore(fs_writer),
             http: DebugIgnore(http),
-            untar: DebugIgnore(untar),
             hex_config: hexpm::Config::new(),
             credentials: DebugIgnore(credentials),
             paths,
@@ -272,7 +267,6 @@ impl Downloader {
         self.extract_package_from_cache(package)
     }
 
-    // It would be really nice if this was async but the library is sync
     pub fn extract_package_from_cache(&self, package: &ManifestPackage) -> Result<bool> {
         let contents_path = Utf8Path::new("contents.tar.gz");
         let destination = self.paths.build_packages_package(&package.name);
@@ -290,18 +284,22 @@ impl Downloader {
         tracing::info!(package = package.name.as_str(), "writing_package_to_target");
         let tarball = paths::global_package_cache_package_tarball(outer_checksum);
         let reader = self.fs_reader.reader(&tarball)?;
-        let mut archive = Archive::new(reader);
 
         // Find the source code from within the outer tarball
-        let Some(file) = self.find_tar_entry(&mut archive, contents_path)? else {
+        let Some((reader, _info)) = seek_to_tar_entry(reader, contents_path)? else {
             return Err(Error::ExpandTar {
                 error: "Unable to locate Hex package contents.tar.gz".into(),
             });
         };
 
         // Expand this inner source code and write to the file system
-        let archive = Archive::new(GzDecoder::new(file));
-        let result = self.untar.unpack(&destination, archive);
+        let mut archive = tar::Archive::new(GzDecoder::new(reader));
+        let result = archive.unpack(&destination).map_err(|error| Error::FileIo {
+            action: FileIoAction::WriteTo,
+            kind: FileKind::Directory,
+            path: destination.clone(),
+            cause: FileIoCause::std_io(error),
+        });
 
         // If we failed to expand the tarball remove any source code
         // that was partially written so that we don't mistakenly think
@@ -324,9 +322,8 @@ impl Downloader {
         let outer_checksum = hex_outer_checksum(package);
         let tarball = paths::global_package_cache_package_tarball(outer_checksum);
         let reader = self.fs_reader.reader(&tarball)?;
-        let mut archive = Archive::new(reader);
 
-        self.read_metadata_config(&mut archive)
+        self.read_metadata_config(reader)
             .and_then(|config| release_meta_from_config(&config))
             .map_err(|error| Error::ReadPackageMetadata {
                 package: package.name.clone(),
@@ -335,12 +332,8 @@ impl Downloader {
             })
     }
 
-    fn read_metadata_config(
-        &self,
-        archive: &mut Archive<WrappedReader>,
-    ) -> Result<Vec<u8>, ReleaseMetaError> {
-        let Some(mut file) = self
-            .find_tar_entry(archive, Utf8Path::new("metadata.config"))
+    fn read_metadata_config(&self, reader: FileReader) -> Result<Vec<u8>, ReleaseMetaError> {
+        let Some((mut file, info)) = seek_to_tar_entry(reader, Utf8Path::new("metadata.config"))
             .map_err(|error| ReleaseMetaError::Tar(error.summarise().into()))?
         else {
             return Err(ReleaseMetaError::MissingMetadata);
@@ -348,28 +341,13 @@ impl Downloader {
 
         // Same limit as hex_core's MAX_METADATA_SIZE.
         const MAX_METADATA_SIZE: u64 = 1024 * 1024;
-        if file.size() > MAX_METADATA_SIZE {
+        if info.size_in_bytes > MAX_METADATA_SIZE {
             return Err(ReleaseMetaError::MetadataTooLarge);
         }
 
-        let mut config = Vec::new();
-        let _ = file.read_to_end(&mut config)?;
+        let mut config = vec![0; info.size_in_bytes as usize];
+        file.read_exact(&mut config)?;
         Ok(config)
-    }
-
-    fn find_tar_entry<'a>(
-        &self,
-        archive: &'a mut Archive<WrappedReader>,
-        target: &Utf8Path,
-    ) -> Result<Option<tar::Entry<'a, WrappedReader>>> {
-        for entry in self.untar.entries(archive)? {
-            let file = entry.map_err(Error::expand_tar)?;
-            let path = file.header().path().map_err(Error::expand_tar)?;
-            if path.as_ref() == target {
-                return Ok(Some(file));
-            }
-        }
-        Ok(None)
     }
 
     pub async fn download_hex_packages<'a, Packages: Iterator<Item = &'a ManifestPackage>>(
@@ -389,6 +367,55 @@ impl Downloader {
             let _ = result?;
         }
         Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TarEntryInformation {
+    reader_position: u64,
+    size_in_bytes: u64,
+}
+
+fn seek_to_tar_entry<'a>(
+    reader: FileReader,
+    target: &Utf8Path,
+) -> Result<Option<(FileReader, TarEntryInformation)>> {
+    let mut archive = tar::Archive::new(reader);
+
+    let mut found = None;
+
+    for entry in archive.entries_with_seek().map_err(Error::expand_tar)? {
+        let file = entry.map_err(Error::expand_tar)?;
+        let path = file.header().path().map_err(Error::expand_tar)?;
+
+        // If this entry is for a different path then continue to the next entry.
+        if path.as_ref() != target {
+            continue;
+        }
+
+        // If there are multiple entries for this path then we cannot safely use
+        // any of them as there is no way to know which one is correct to use.
+        // Multiple entries implies a bug or malicious action in construction of
+        // the tarball.
+        if found.is_some() {
+            return Err(Error::DuplicateEntryInTar {
+                path: target.to_path_buf(),
+            });
+        }
+
+        found = Some(TarEntryInformation {
+            reader_position: file.raw_file_position(),
+            size_in_bytes: file.size(),
+        });
+    }
+
+    match found {
+        Some(info) => {
+            let mut reader = archive.into_inner();
+            reader.seek_from_start(info.reader_position)?;
+            Ok(Some((reader, info)))
+        }
+        None => Ok(None),
     }
 }
 
