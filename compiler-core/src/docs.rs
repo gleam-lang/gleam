@@ -532,7 +532,7 @@ pub fn package_interface(
     cached_modules: &imbl::HashMap<EcoString, type_::ModuleInterface>,
 ) -> String {
     serde_json::to_string_pretty(&PackageInterface::from_package(package, cached_modules))
-        .expect("JSON module interface serialisation")
+        .expect("JSON module package interface serialisation")
 }
 
 pub fn generate_json_package_information(path: Utf8PathBuf, config: PackageConfig) -> OutputFile {
@@ -546,7 +546,7 @@ pub fn package_information_as_json(config: PackageConfig) -> String {
     let info = PackageInformation {
         package_config: config,
     };
-    serde_json::to_string_pretty(&info).expect("JSON module information serialisation")
+    serde_json::to_string_pretty(&info).expect("JSON module package information serialisation")
 }
 
 fn page_unnest(path: &str) -> String {
