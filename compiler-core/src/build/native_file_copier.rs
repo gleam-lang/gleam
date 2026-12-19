@@ -84,7 +84,7 @@ where
     /// Returns a list of files that need to be compiled (Elixir and Erlang).
     ///
     pub fn run(mut self) -> Result<CopiedNativeFiles> {
-        self.io.mkdir(self.destination_dir)?;
+        self.io.make_directory(self.destination_dir)?;
 
         let src = self.paths.src_directory();
         self.copy_files(&src)?;
@@ -178,7 +178,7 @@ where
 
         // Ensure destination exists (subdir might not exist yet in the output)
         if let Some(parent) = destination.parent() {
-            self.io.mkdir(parent)?;
+            self.io.make_directory(parent)?;
         }
 
         self.io.copy(&file, &destination)?;
