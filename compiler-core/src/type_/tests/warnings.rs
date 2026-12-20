@@ -918,6 +918,25 @@ pub const x = some_module.x
 }
 
 #[test]
+fn no_transitive_warning() {
+    let warnings = VectorWarningEmitterIO::default();
+    _ = compile_module_with_opts(
+        "test_module",
+        r#"
+        import some_module
+        pub const x = some_module.x
+"#,
+        Some(Rc::new(warnings.clone())),
+        vec![("non-dependency-package", "some_module", "pub const x = 1")],
+        Target::Erlang,
+        TargetSupport::NotEnforced,
+        None,
+        false,
+    );
+    assert_eq!(warnings.take().into_iter().collect_vec(), vec![]);
+}
+
+#[test]
 fn deprecated_constant() {
     assert_warning!(
         r#"
