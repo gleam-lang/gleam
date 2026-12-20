@@ -1,0 +1,11 @@
+---
+source: language-server/src/tests/action.rs
+expression: "const wibble: Result(Int, Nil) = 1"
+---
+----- BEFORE ACTION
+const wibble: Result(Int, Nil) = 1
+                                 ↑
+
+
+----- AFTER ACTION
+const wibble: Result(Int, Nil) = Ok(1)
