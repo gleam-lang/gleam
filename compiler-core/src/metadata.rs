@@ -114,6 +114,7 @@ impl RemapIds {
             publicity,
             origin,
             module,
+            name,
             parameters,
             type_,
             deprecation,
@@ -130,6 +131,7 @@ impl RemapIds {
             publicity,
             origin,
             module,
+            name,
             parameters,
             type_,
             deprecation,
@@ -583,7 +585,7 @@ impl RemapIds {
     fn type_alias(&mut self, type_: TypeAliasConstructor) -> TypeAliasConstructor {
         let TypeAliasConstructor {
             publicity,
-            module,
+            identity,
             type_,
             arity,
             deprecation,
@@ -600,7 +602,7 @@ impl RemapIds {
 
         TypeAliasConstructor {
             publicity,
-            module,
+            identity,
             type_,
             arity,
             deprecation,
