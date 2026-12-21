@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2022 The Gleam contributors
 
-use std::io::Cursor;
-
+use crate::fs::create_tar_archive;
 use camino::{Utf8Path, Utf8PathBuf};
 use gleam_core::io::{Content, OutputFile};
 use itertools::Itertools;
-
-use crate::fs::create_tar_archive;
+use std::{io::Cursor, path::PathBuf};
 
 #[test]
 fn is_inside_git_work_tree_ok() {
@@ -302,11 +300,8 @@ fn write_private_sets_owner_only_permissions() {
     assert_eq!(content, "secret content");
 }
 
-#[cfg(unix)]
 #[test]
-fn copy_directory() {
-    use std::path::PathBuf;
-
+fn copy_directory_files() {
     let tmp = tempfile::tempdir().unwrap();
     let root = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
 
@@ -319,11 +314,6 @@ fn copy_directory() {
     //     one/one/one.txt
     //     two/two.txt
     //     three
-    //     four (symlink to file)
-    //     five (symlink to directory)
-    //     six (dangling symlink)
-    // four-target
-    // five-target/
 
     super::make_directory(source.join("one")).unwrap();
     super::make_directory(source.join("one/one")).unwrap();
@@ -331,17 +321,6 @@ fn copy_directory() {
     super::write(&source.join("one/one/one.txt"), "111").unwrap();
     super::write(&source.join("two/two.txt"), "22").unwrap();
     super::write(&source.join("three"), "3").unwrap();
-
-    // Symlink to a file
-    std::os::unix::fs::symlink(PathBuf::from("../four-target"), &source.join("four")).unwrap();
-    super::write(&root.join("four-target"), "Hi!").unwrap();
-
-    // Symlink to a directory
-    std::os::unix::fs::symlink(PathBuf::from("../five-target"), &source.join("five")).unwrap();
-    super::make_directory(&root.join("five-target")).unwrap();
-
-    // Dangling symlink
-    std::os::unix::fs::symlink(PathBuf::from("../six-target"), &source.join("six")).unwrap();
 
     // Copy the directory
     super::copy_directory(source, &out).unwrap();
@@ -355,18 +334,78 @@ fn copy_directory() {
     assert_eq!(super::read(out.join("one/one/one.txt")).unwrap(), "111");
     assert_eq!(super::read(out.join("two/two.txt")).unwrap(), "22");
     assert_eq!(super::read(out.join("three")).unwrap(), "3");
+}
 
-    // The symlinks were copied
+#[test]
+fn copy_directory_symlink_to_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
+
+    let source = root.join("source");
+    super::make_directory(&source).unwrap();
+    let out = root.join("destination");
+
+    // Symlink to a file
+    std::os::unix::fs::symlink(PathBuf::from("../target"), &source.join("file")).unwrap();
+    super::write(&root.join("file"), "Hi!").unwrap();
+
+    // Copy the directory
+    super::copy_directory(source, &out).unwrap();
+
+    // The symlink was copied
     assert_eq!(
-        super::read_link(&out.join("four")).unwrap(),
-        PathBuf::from("../four-target")
+        super::read_link(&out.join("file")).unwrap(),
+        PathBuf::from("../target")
     );
+}
+
+#[test]
+fn copy_directory_symlink_to_directory() {
+    let mut tmp = tempfile::tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
+
+    tmp.disable_cleanup(true);
+    dbg!(&root);
+
+    let source = root.join("source");
+    super::make_directory(&source).unwrap();
+    let out = root.join("destination");
+
+    // Symlink to a directory
+    std::os::unix::fs::symlink(PathBuf::from("../target"), &source.join("file")).unwrap();
+    super::make_directory(&root.join("target")).unwrap();
+
+    // Copy the directory
+    super::copy_directory(source, &out).unwrap();
+
+    // The symlink was copied
     assert_eq!(
-        super::read_link(&out.join("five")).unwrap(),
-        PathBuf::from("../five-target")
+        super::read_link(&out.join("file")).unwrap(),
+        PathBuf::from("../target")
     );
+}
+
+#[test]
+fn copy_directory_symlink_to_nowhere() {
+    let mut tmp = tempfile::tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
+
+    tmp.disable_cleanup(true);
+    dbg!(&root);
+
+    let source = root.join("source");
+    super::make_directory(&source).unwrap();
+    let out = root.join("destination");
+
+    // Symlink to a directory
+    std::os::unix::fs::symlink(PathBuf::from("../target"), &source.join("file")).unwrap();
+
+    // Copy the directory
+    super::copy_directory(source, &out).unwrap();
+
+    // The symlink was copied, even though no file exits at the destination
     assert_eq!(
-        super::read_link(&out.join("six")).unwrap(),
-        PathBuf::from("../six-target")
+        super::read_link(&out.join("file")).unwrap(),
+        PathBuf::from("../target")
     );
 }
