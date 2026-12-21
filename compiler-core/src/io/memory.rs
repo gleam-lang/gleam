@@ -148,11 +148,11 @@ impl FileSystemWriter for InMemoryFileSystem {
         self.write_bytes(to, &self.read_bytes(from)?)
     }
 
-    fn copy_dir(&self, _: &Utf8Path, _: &Utf8Path) -> Result<(), Error> {
+    fn copy_directory(&self, _: &Utf8Path, _: &Utf8Path) -> Result<(), Error> {
         panic!("unimplemented") // TODO
     }
 
-    fn mkdir(&self, path: &Utf8Path) -> Result<(), Error> {
+    fn make_directory(&self, path: &Utf8Path) -> Result<(), Error> {
         // Traverse ancestors from parent to root.
         // Create each missing ancestor.
         for ancestor in path.ancestors() {
@@ -192,7 +192,7 @@ impl FileSystemWriter for InMemoryFileSystem {
         Ok(())
     }
 
-    fn symlink_dir(&self, _: &Utf8Path, _: &Utf8Path) -> Result<(), Error> {
+    fn symlink(&self, _: &Utf8Path, _: &Utf8Path) -> Result<(), Error> {
         panic!("unimplemented") // TODO
     }
 
@@ -217,7 +217,7 @@ impl FileSystemWriter for InMemoryFileSystem {
     fn write_bytes(&self, path: &Utf8Path, content: &[u8]) -> Result<(), Error> {
         // Ensure directories exist
         if let Some(parent) = path.parent() {
-            self.mkdir(parent)?;
+            self.make_directory(parent)?;
         }
 
         let mut file = InMemoryFile::default();
@@ -299,7 +299,7 @@ impl FileSystemReader for InMemoryFileSystem {
         Ok(WrappedReader::new(path, Box::new(io::Cursor::new(bytes))))
     }
 
-    fn read_dir(&self, path: &Utf8Path) -> Result<ReadDir> {
+    fn read_directory(&self, path: &Utf8Path) -> Result<ReadDir> {
         let read_dir = ReadDir::from_iter(
             self.files
                 .deref()
@@ -564,7 +564,7 @@ fn test_in_memory_dir_walking() -> Result<(), Error> {
     imfs.write(&Utf8PathBuf::from("/a/c/d/f.txt"), "a")?;
     imfs.write(&Utf8PathBuf::from("/a/g.txt"), "a")?;
     imfs.write(&Utf8PathBuf::from("/h.txt"), "a")?;
-    imfs.mkdir(&Utf8PathBuf::from("/a/e"))?;
+    imfs.make_directory(&Utf8PathBuf::from("/a/e"))?;
 
     let mut walked_entries: Vec<String> = DirWalker::new(Utf8PathBuf::from("/a/"))
         .into_file_iter(&imfs)

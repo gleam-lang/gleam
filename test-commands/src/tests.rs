@@ -331,12 +331,7 @@ fn unicode_path() {
         Utf8PathBuf::from(temporary_directory.path().as_os_str().to_str().unwrap());
     let working_directory = output_directory.join("🤙🫆🫎🎀🎠");
 
-    fs_extra::dir::copy(
-        package,
-        &working_directory,
-        &fs_extra::dir::CopyOptions::new().copy_inside(true),
-    )
-    .unwrap();
+    fs::copy_directory(package, &working_directory).unwrap();
 
     // Reset any existing state
 
@@ -618,4 +613,33 @@ fn test_deno_specific_configuration() {
     .unwrap();
 
     assert_eq!(status_code, 0);
+}
+
+#[cfg(not(target_family = "windows"))]
+#[test]
+fn escript_escaping_link() {
+    let package = package("erlang_shipment_priv_symlink_escape");
+    let build = package.join("build");
+
+    // Reset build directory to known state
+    fs::delete_directory(build.as_path()).unwrap();
+
+    Command::Export(ExportTarget::ErlangShipment)
+        .run(package.clone())
+        .unwrap();
+
+    let shipment = build.join("erlang-shipment");
+    assert!(shipment.join("entrypoint.sh").is_file());
+    assert!(shipment.join("entrypoint.ps1").is_file());
+    assert!(shipment.join("shipment/ebin/shipment.app").is_file());
+    assert!(shipment.join("shipment/ebin/shipment.beam").is_file());
+    assert!(shipment.join("shipment/ebin/shipment@@main.beam").is_file());
+
+    // Symlinks are copied without dereferencing.
+    let link = shipment.join("shipment/priv/escaping_link");
+    assert!(link.is_symlink());
+    assert_eq!(
+        fs::read_link(link.as_path()).unwrap(),
+        std::path::PathBuf::from("../../hello_joe/gleam.toml")
+    );
 }

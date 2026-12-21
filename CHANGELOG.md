@@ -169,6 +169,11 @@
 
   ([Surya Rose](https://github.com/GearsDatapacks))
 
+- The build tool now copies symlinks without dereferencing them in `export
+  erlang-shipment` and other commands.
+  ([Louis Pilfold](https://github.com/lpil) and
+  [Aditay Kumar](https://github.com/adityasunny06help-coder))
+
 ### Language server
 
 - The language server will now offer "Discard unused variable" on each of

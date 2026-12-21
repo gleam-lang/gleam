@@ -275,7 +275,7 @@ where
         self.io.delete_directory(&build_path)?;
 
         // Recreate build directory with new updated version file
-        self.io.mkdir(&build_path)?;
+        self.io.make_directory(&build_path)?;
         self.io.write(&path, &fingerprint)
     }
 
@@ -393,8 +393,7 @@ where
         let package = self.paths.build_packages_package(package_name);
 
         tracing::debug!("copying_package_to_build");
-        self.io.mkdir(&package_build)?;
-        self.io.copy_dir(&package, &package_build)?;
+        self.io.copy_directory(&package, &package_build)?;
 
         let env = vec![
             ("ERL_LIBS".to_string(), "../*/ebin".to_string()),
@@ -477,7 +476,7 @@ where
         // Prevent Mix.Compilers.ApplicationTracer warnings
         // mix would make this if it didn't exist, but we make it anyway as
         // we need to link the compiled dependencies into there
-        self.io.mkdir(&mix_build_lib_dir)?;
+        self.io.make_directory(&mix_build_lib_dir)?;
         let deps = &package.requirements;
         for dep in deps {
             // TODO: unit test
@@ -485,7 +484,7 @@ where
             let dep_dest = mix_build_lib_dir.join(dep.as_str());
             if self.io.is_directory(&dep_source) && !self.io.is_directory(&dep_dest) {
                 tracing::debug!("linking_{}_to_build", dep);
-                self.io.symlink_dir(&dep_source, &dep_dest)?;
+                self.io.symlink(&dep_source, &dep_dest)?;
             }
         }
 
@@ -519,7 +518,7 @@ where
             let source = mix_build_dir.join("lib").join(application_name.as_str());
             if self.io.is_directory(&source) && !self.io.is_directory(&dest) {
                 tracing::debug!("linking_{}_to_build", application_name);
-                self.io.symlink_dir(&source, &dest)?;
+                self.io.symlink(&source, &dest)?;
             }
             Ok(())
         } else {

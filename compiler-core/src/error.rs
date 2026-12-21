@@ -837,6 +837,7 @@ pub enum FileIoAction {
     FindParent,
     ReadMetadata,
     Lock,
+    ReadLink,
 }
 
 impl FileIoAction {
@@ -849,13 +850,13 @@ impl FileIoAction {
             FileIoAction::Read => "read",
             FileIoAction::Parse => "parse",
             FileIoAction::Delete => "delete",
-            // FileIoAction::Rename => "rename",
             FileIoAction::Create => "create",
             FileIoAction::WriteTo => "write to",
             FileIoAction::FindParent => "find the parent of",
             FileIoAction::Canonicalise => "canonicalise",
             FileIoAction::UpdatePermissions => "update permissions of",
             FileIoAction::ReadMetadata => "read metadata of",
+            FileIoAction::ReadLink => "read link target of",
         }
     }
 
@@ -874,6 +875,7 @@ impl FileIoAction {
             | FileIoAction::Canonicalise
             | FileIoAction::UpdatePermissions
             | FileIoAction::FindParent
+            | FileIoAction::ReadLink
             | FileIoAction::ReadMetadata => false,
         }
     }
@@ -896,6 +898,7 @@ impl FileIoAction {
             | FileIoAction::UpdatePermissions
             | FileIoAction::FindParent
             | FileIoAction::ReadMetadata
+            | FileIoAction::ReadLink
             | FileIoAction::Copy(None) => None,
         }
     }

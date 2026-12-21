@@ -864,8 +864,8 @@ fn provided_git_path_package_child_uses_canonical_parent_location() {
     let tmp = tempfile::tempdir().unwrap();
     let base = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
     let repo = base.join("repo");
-    fs::mkdir(&repo.join("packages").join("package_a")).unwrap();
-    fs::mkdir(&repo.join("packages").join("package_b")).unwrap();
+    fs::make_directory(&repo.join("packages").join("package_a")).unwrap();
+    fs::make_directory(&repo.join("packages").join("package_b")).unwrap();
     fs::write(
         &repo.join("packages").join("package_a").join("gleam.toml"),
         r#"
@@ -922,7 +922,7 @@ fn provided_git_path_package_to_repo_root_has_no_path() {
     let tmp = tempfile::tempdir().unwrap();
     let base = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
     let repo = base.join("repo");
-    fs::mkdir(&repo.join("backends").join("package_a")).unwrap();
+    fs::make_directory(&repo.join("backends").join("package_a")).unwrap();
     fs::write(
         &repo.join("gleam.toml"),
         r#"
@@ -982,7 +982,7 @@ fn provided_git_path_package_rejects_missing_directory() {
     let tmp = tempfile::tempdir().unwrap();
     let base = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
     let repo = base.join("repo");
-    fs::mkdir(&repo.join("parent")).unwrap();
+    fs::make_directory(&repo.join("parent")).unwrap();
 
     let repo_root = fs::canonicalise(&repo).unwrap();
     let result = resolve_git_path_package(
@@ -1007,7 +1007,7 @@ fn provided_git_path_package_rejects_missing_directory_error_message() {
     let tmp = tempfile::tempdir().unwrap();
     let base = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
     let repo = base.join("repo");
-    fs::mkdir(&repo.join("parent")).unwrap();
+    fs::make_directory(&repo.join("parent")).unwrap();
 
     let repo_root = fs::canonicalise(&repo).unwrap();
     let result = resolve_git_path_package(
@@ -1029,7 +1029,7 @@ fn resolve_git_subdir_accepts_directory_inside_repo() {
     let tmp = tempfile::tempdir().unwrap();
     let base = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
     let clone = base.join("clone");
-    fs::mkdir(&clone.join("sub")).unwrap();
+    fs::make_directory(&clone.join("sub")).unwrap();
 
     let expected = fs::canonicalise(&clone).unwrap().join("sub");
     assert_eq!(
@@ -1043,7 +1043,7 @@ fn resolve_git_subdir_rejects_missing_directory() {
     let tmp = tempfile::tempdir().unwrap();
     let base = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
     let clone = base.join("clone");
-    fs::mkdir(&clone).unwrap();
+    fs::make_directory(&clone).unwrap();
 
     assert_eq!(resolve_git_subdir(&clone, Utf8Path::new("missing")), None);
 }
@@ -1055,8 +1055,8 @@ fn resolve_git_subdir_rejects_symlink_escaping_repo() {
     let base = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
     let clone = base.join("clone");
     let outside = base.join("outside");
-    fs::mkdir(&clone).unwrap();
-    fs::mkdir(&outside).unwrap();
+    fs::make_directory(&clone).unwrap();
+    fs::make_directory(&outside).unwrap();
     std::os::unix::fs::symlink(outside.as_std_path(), clone.join("escape").as_std_path()).unwrap();
 
     assert_eq!(resolve_git_subdir(&clone, Utf8Path::new("escape")), None);
@@ -1068,8 +1068,8 @@ fn provided_git_path_package_rejects_escaping_path() {
     let base = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
     let repo = base.join("repo");
     let outside = base.join("outside");
-    fs::mkdir(&repo.join("parent")).unwrap();
-    fs::mkdir(&outside).unwrap();
+    fs::make_directory(&repo.join("parent")).unwrap();
+    fs::make_directory(&outside).unwrap();
 
     let repo_root = fs::canonicalise(&repo).unwrap();
     let result = resolve_git_path_package(
@@ -1095,8 +1095,8 @@ fn provided_git_path_package_rejects_escaping_path_error_message() {
     let base = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
     let repo = base.join("repo");
     let outside = base.join("outside");
-    fs::mkdir(&repo.join("parent")).unwrap();
-    fs::mkdir(&outside).unwrap();
+    fs::make_directory(&repo.join("parent")).unwrap();
+    fs::make_directory(&outside).unwrap();
 
     let repo_root = fs::canonicalise(&repo).unwrap();
     let result = resolve_git_path_package(
@@ -1119,8 +1119,8 @@ fn provided_git_path_package_rejects_symlink_escaping_repo() {
     let base = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
     let repo = base.join("repo");
     let outside = base.join("outside");
-    fs::mkdir(&repo.join("parent")).unwrap();
-    fs::mkdir(&outside).unwrap();
+    fs::make_directory(&repo.join("parent")).unwrap();
+    fs::make_directory(&outside).unwrap();
     std::os::unix::fs::symlink(outside.as_std_path(), repo.join("escape").as_std_path()).unwrap();
 
     let repo_root = fs::canonicalise(&repo).unwrap();
@@ -1148,8 +1148,8 @@ fn provided_git_path_package_rejects_symlink_escaping_repo_error_message() {
     let base = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
     let repo = base.join("repo");
     let outside = base.join("outside");
-    fs::mkdir(&repo.join("parent")).unwrap();
-    fs::mkdir(&outside).unwrap();
+    fs::make_directory(&repo.join("parent")).unwrap();
+    fs::make_directory(&outside).unwrap();
     std::os::unix::fs::symlink(outside.as_std_path(), repo.join("escape").as_std_path()).unwrap();
 
     let repo_root = fs::canonicalise(&repo).unwrap();
@@ -1205,7 +1205,7 @@ fn git_checkout_cleanup_deletes_staging_directory() {
     let tmp = tempfile::tempdir().unwrap();
     let base = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
     let staging_path = base.join("clone-staging");
-    fs::mkdir(&staging_path).unwrap();
+    fs::make_directory(&staging_path).unwrap();
     fs::write(&staging_path.join("gleam.toml"), "name = \"wibble\"").unwrap();
 
     let checkout = GitCheckout::Staged {
@@ -1234,9 +1234,9 @@ fn remove_unused_git_clones_sweeps_unexpected_directories() {
     let expected_clone = paths.build_git_repo(&git_repo_dir_name(repo));
     let stale_clone = paths.build_git_repo("other-0011223344556677");
     let stale_staging = paths.build_git_repo(&format!("{}-staging", git_repo_dir_name(repo)));
-    fs::mkdir(&expected_clone).unwrap();
-    fs::mkdir(&stale_clone).unwrap();
-    fs::mkdir(&stale_staging).unwrap();
+    fs::make_directory(&expected_clone).unwrap();
+    fs::make_directory(&stale_clone).unwrap();
+    fs::make_directory(&stale_staging).unwrap();
 
     let manifest = Manifest {
         requirements: HashMap::new(),
