@@ -231,7 +231,6 @@ fn hardlink_dir_empty_source_creates_empty_dest() {
     assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0);
 }
 
-#[cfg(unix)]
 #[test]
 fn hardlink_dir_skips_symlinks() {
     let tmp = tempfile::tempdir().unwrap();
@@ -246,7 +245,7 @@ fn hardlink_dir_skips_symlinks() {
     super::write(&src.join("real.txt"), "kept").unwrap();
     super::write(&outside.join("secret.txt"), "stolen").unwrap();
 
-    std::os::unix::fs::symlink(outside.as_std_path(), src.join("escape").as_std_path()).unwrap();
+    super::symlink(outside.as_path(), src.join("escape").as_path()).unwrap();
 
     super::hardlink_directory(&src, &dest).unwrap();
 
@@ -346,7 +345,7 @@ fn copy_directory_symlink_to_file() {
     let out = root.join("destination");
 
     // Symlink to a file
-    std::os::unix::fs::symlink(PathBuf::from("../target"), &source.join("file")).unwrap();
+    super::symlink(Utf8Path::new("../target"), &source.join("file")).unwrap();
     super::write(&root.join("file"), "Hi!").unwrap();
 
     // Copy the directory
@@ -372,7 +371,7 @@ fn copy_directory_symlink_to_directory() {
     let out = root.join("destination");
 
     // Symlink to a directory
-    std::os::unix::fs::symlink(PathBuf::from("../target"), &source.join("file")).unwrap();
+    super::symlink(Utf8Path::new("../target"), &source.join("file")).unwrap();
     super::make_directory(&root.join("target")).unwrap();
 
     // Copy the directory
@@ -398,7 +397,7 @@ fn copy_directory_symlink_to_nowhere() {
     let out = root.join("destination");
 
     // Symlink to a directory
-    std::os::unix::fs::symlink(PathBuf::from("../target"), &source.join("file")).unwrap();
+    super::symlink(Utf8Path::new("../target"), &source.join("file")).unwrap();
 
     // Copy the directory
     super::copy_directory(source, &out).unwrap();
