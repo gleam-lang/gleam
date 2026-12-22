@@ -9,7 +9,7 @@ expression: "./cases/alias_unqualified_import"
 <.cache binary>
 
 //// alias_unqualified_import/_gleam_artefacts/one.cache_meta
-<36 byte binary>
+<45 byte binary>
 
 //// alias_unqualified_import/_gleam_artefacts/two.abstr
 <568 byte binary>
@@ -18,7 +18,7 @@ expression: "./cases/alias_unqualified_import"
 <.cache binary>
 
 //// alias_unqualified_import/_gleam_artefacts/two.cache_meta
-<42 byte binary>
+<51 byte binary>
 
 //// alias_unqualified_import/ebin/importy.app
 {application, importy, [
