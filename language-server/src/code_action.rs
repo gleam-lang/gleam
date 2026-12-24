@@ -9678,7 +9678,6 @@ impl<'a> RemoveUnusedImports<'a> {
                     });
                     let previous_is_unused = previous_value.is_some_and(|previous| {
                         unused_imports
-                            .as_slice()
                             .binary_search_by_key(previous, |import| import.location())
                             .is_ok()
                     });

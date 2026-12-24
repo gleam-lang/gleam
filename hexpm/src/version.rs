@@ -5,7 +5,7 @@
 //! and compatible with the Elixir Version module, which is used by Hex
 //! internally as well as be the Elixir build tool Hex client.
 
-use std::{cmp::Ordering, convert::TryFrom, fmt};
+use std::{cmp::Ordering, fmt, str::FromStr};
 
 use self::parser::Parser;
 use serde::{
@@ -173,7 +173,7 @@ impl<'de> Visitor<'de> for VersionVisitor {
     where
         E: de::Error,
     {
-        Version::try_from(value).map_err(de::Error::custom)
+        Version::parse(value).map_err(de::Error::custom)
     }
 }
 
@@ -198,10 +198,10 @@ impl std::cmp::Ord for Version {
     }
 }
 
-impl<'a> TryFrom<&'a str> for Version {
-    type Error = parser::Error;
+impl FromStr for Version {
+    type Err = parser::Error;
 
-    fn try_from(value: &'a str) -> Result<Self, Self::Error> {
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         Self::parse(value)
     }
 }

@@ -1176,7 +1176,7 @@ fn release_metadata_as_erlang() {
             licence: "MPL-2.0".into(),
         },
     ];
-    let version = "1.2.3".try_into().unwrap();
+    let version = "1.2.3".parse().unwrap();
     let homepage = "https://gleam.run".parse().unwrap();
     let github = "https://github.com/lpil/myapp".parse().unwrap();
     let req1 = Range::new("~> 1.2.3 or >= 5.0.0".into()).unwrap();
@@ -1277,7 +1277,7 @@ fn release_metadata_as_erlang() {
 fn repository_metadata() {
     let config = PackageConfig {
         name: "demo".into(),
-        version: "1.2.3".try_into().unwrap(),
+        version: "1.2.3".parse().unwrap(),
         repository: Some(Repository::GitHub {
             user: "acme".into(),
             repo: "project".into(),
