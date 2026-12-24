@@ -164,7 +164,7 @@ fn resolution_1_dep() {
     .unwrap();
     assert_eq!(
         result,
-        vec![("gleam_stdlib".into(), Version::try_from("0.3.0").unwrap())]
+        vec![("gleam_stdlib".into(), Version::parse("0.3.0").unwrap())]
             .into_iter()
             .collect()
     );
@@ -183,8 +183,8 @@ fn resolution_with_nested_deps() {
     assert_eq!(
         result,
         vec![
-            ("gleam_otp".into(), Version::try_from("0.2.0").unwrap()),
-            ("gleam_stdlib".into(), Version::try_from("0.3.0").unwrap())
+            ("gleam_otp".into(), Version::parse("0.2.0").unwrap()),
+            ("gleam_stdlib".into(), Version::parse("0.3.0").unwrap())
         ]
         .into_iter()
         .collect()
@@ -209,7 +209,7 @@ fn resolution_with_optional_deps() {
         result,
         vec![(
             "package_with_optional".into(),
-            Version::try_from("0.1.0").unwrap()
+            Version::parse("0.1.0").unwrap()
         )]
         .into_iter()
         .collect()
@@ -239,10 +239,10 @@ fn resolution_with_optional_deps_explicitly_provided() {
     assert_eq!(
         result,
         vec![
-            ("gleam_stdlib".into(), Version::try_from("0.2.2").unwrap()),
+            ("gleam_stdlib".into(), Version::parse("0.2.2").unwrap()),
             (
                 "package_with_optional".into(),
-                Version::try_from("0.1.0").unwrap()
+                Version::parse("0.1.0").unwrap()
             ),
         ]
     );
@@ -272,7 +272,7 @@ fn resolution_with_optional_deps_not_pulled_in_by_provided_package() {
         result,
         vec![(
             "package_with_optional".into(),
-            Version::try_from("0.1.0").unwrap()
+            Version::parse("0.1.0").unwrap()
         )]
         .into_iter()
         .collect()
@@ -308,15 +308,15 @@ fn resolution_with_optional_dep_on_package_pulled_in_by_another_optional_dep() {
         vec![
             (
                 "indirect_optional_target".into(),
-                Version::try_from("0.1.0").unwrap()
+                Version::parse("0.1.0").unwrap()
             ),
             (
                 "package_with_optional_chain".into(),
-                Version::try_from("0.1.0").unwrap()
+                Version::parse("0.1.0").unwrap()
             ),
             (
                 "pkg_that_gains_a_dep".into(),
-                Version::try_from("0.1.0").unwrap()
+                Version::parse("0.1.0").unwrap()
             ),
         ]
     );
@@ -364,11 +364,11 @@ fn resolution_with_optional_deps_required_by_nested_deps() {
     assert_eq!(
         result,
         vec![
-            ("gleam_otp".into(), Version::try_from("0.2.0").unwrap()),
-            ("gleam_stdlib".into(), Version::try_from("0.2.2").unwrap()),
+            ("gleam_otp".into(), Version::parse("0.2.0").unwrap()),
+            ("gleam_stdlib".into(), Version::parse("0.2.2").unwrap()),
             (
                 "package_with_optional".into(),
-                Version::try_from("0.1.0").unwrap()
+                Version::parse("0.1.0").unwrap()
             ),
         ]
     );
@@ -387,8 +387,8 @@ fn resolution_locked_to_older_version() {
     assert_eq!(
         result,
         vec![
-            ("gleam_otp".into(), Version::try_from("0.1.0").unwrap()),
-            ("gleam_stdlib".into(), Version::try_from("0.3.0").unwrap())
+            ("gleam_otp".into(), Version::parse("0.1.0").unwrap()),
+            ("gleam_stdlib".into(), Version::parse("0.3.0").unwrap())
         ]
         .into_iter()
         .collect()
@@ -414,7 +414,7 @@ fn resolution_retired_versions_not_used_by_default() {
         vec![(
             "package_with_retired".into(),
             // Uses the older version that hasn't been retired
-            Version::try_from("0.1.0").unwrap()
+            Version::parse("0.1.0").unwrap()
         ),]
         .into_iter()
         .collect()
@@ -466,8 +466,8 @@ fn resolution_prerelease_can_be_selected() {
     assert_eq!(
         result,
         vec![
-            ("gleam_stdlib".into(), Version::try_from("0.3.0").unwrap()),
-            ("gleam_otp".into(), Version::try_from("0.3.0-rc2").unwrap()),
+            ("gleam_stdlib".into(), Version::parse("0.3.0").unwrap()),
+            ("gleam_otp".into(), Version::parse("0.3.0-rc2").unwrap()),
         ]
         .into_iter()
         .collect(),
@@ -487,8 +487,8 @@ fn resolution_exact_prerelease_can_be_selected() {
     assert_eq!(
         result,
         vec![
-            ("gleam_stdlib".into(), Version::try_from("0.3.0").unwrap()),
-            ("gleam_otp".into(), Version::try_from("0.3.0-rc1").unwrap()),
+            ("gleam_stdlib".into(), Version::parse("0.3.0").unwrap()),
+            ("gleam_otp".into(), Version::parse("0.3.0-rc1").unwrap()),
         ]
         .into_iter()
         .collect(),
@@ -566,7 +566,7 @@ fn resolution_with_exact_dep() {
     .unwrap();
     assert_eq!(
         result,
-        vec![("gleam_stdlib".into(), Version::try_from("0.1.0").unwrap())]
+        vec![("gleam_stdlib".into(), Version::parse("0.1.0").unwrap())]
             .into_iter()
             .collect()
     );
@@ -667,8 +667,8 @@ fn resolve_major_version_upgrades() {
         vec![(
             "direct_pkg_with_major_version".into(),
             (
-                Version::try_from("0.1.0").unwrap(),
-                Version::try_from("1.1.0").unwrap()
+                Version::parse("0.1.0").unwrap(),
+                Version::parse("1.1.0").unwrap()
             )
         ),]
         .into_iter()
@@ -788,7 +788,7 @@ fn release_with_optional(
     }
 
     Release {
-        version: Version::try_from(version).unwrap(),
+        version: Version::parse(version).unwrap(),
         requirements: all_requirements,
         retirement_status: None,
         outer_checksum: vec![1, 2, 3],

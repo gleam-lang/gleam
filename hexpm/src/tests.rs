@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 The Gleam contributors
 
-use std::{assert_matches, convert::TryFrom, io::Cursor};
+use std::{assert_matches, io::Cursor};
 
 use super::*;
 use serde_json::json;
@@ -430,7 +430,7 @@ fn expected_package_exfmt() -> Package {
         advisories: vec![],
         releases: vec![
             Release {
-                version: Version::try_from("0.0.0").unwrap(),
+                version: Version::parse("0.0.0").unwrap(),
                 requirements: [].into(),
                 retirement_status: None,
                 outer_checksum: vec![
@@ -440,7 +440,7 @@ fn expected_package_exfmt() -> Package {
                 security_advisories: vec![],
             },
             Release {
-                version: Version::try_from("0.1.0").unwrap(),
+                version: Version::parse("0.1.0").unwrap(),
                 requirements: [].into(),
                 retirement_status: None,
                 outer_checksum: vec![
@@ -450,7 +450,7 @@ fn expected_package_exfmt() -> Package {
                 security_advisories: vec![],
             },
             Release {
-                version: Version::try_from("0.2.0").unwrap(),
+                version: Version::parse("0.2.0").unwrap(),
                 requirements: [].into(),
                 retirement_status: None,
                 outer_checksum: vec![
@@ -460,7 +460,7 @@ fn expected_package_exfmt() -> Package {
                 security_advisories: vec![],
             },
             Release {
-                version: Version::try_from("0.2.1").unwrap(),
+                version: Version::parse("0.2.1").unwrap(),
                 requirements: [].into(),
                 retirement_status: None,
                 outer_checksum: vec![
@@ -470,7 +470,7 @@ fn expected_package_exfmt() -> Package {
                 security_advisories: vec![],
             },
             Release {
-                version: Version::try_from("0.2.2").unwrap(),
+                version: Version::parse("0.2.2").unwrap(),
                 requirements: [].into(),
                 retirement_status: None,
                 outer_checksum: vec![
@@ -480,7 +480,7 @@ fn expected_package_exfmt() -> Package {
                 security_advisories: vec![],
             },
             Release {
-                version: Version::try_from("0.2.3").unwrap(),
+                version: Version::parse("0.2.3").unwrap(),
                 requirements: [].into(),
                 retirement_status: None,
                 outer_checksum: vec![
@@ -490,7 +490,7 @@ fn expected_package_exfmt() -> Package {
                 security_advisories: vec![],
             },
             Release {
-                version: Version::try_from("0.2.4").unwrap(),
+                version: Version::parse("0.2.4").unwrap(),
                 requirements: [].into(),
                 retirement_status: None,
                 outer_checksum: vec![
@@ -500,7 +500,7 @@ fn expected_package_exfmt() -> Package {
                 security_advisories: vec![],
             },
             Release {
-                version: Version::try_from("0.3.0").unwrap(),
+                version: Version::parse("0.3.0").unwrap(),
                 requirements: [].into(),
                 retirement_status: None,
                 outer_checksum: vec![
@@ -510,7 +510,7 @@ fn expected_package_exfmt() -> Package {
                 security_advisories: vec![],
             },
             Release {
-                version: Version::try_from("0.4.0").unwrap(),
+                version: Version::parse("0.4.0").unwrap(),
                 requirements: [].into(),
                 retirement_status: None,
                 outer_checksum: vec![
@@ -520,7 +520,7 @@ fn expected_package_exfmt() -> Package {
                 security_advisories: vec![],
             },
             Release {
-                version: Version::try_from("0.5.0").unwrap(),
+                version: Version::parse("0.5.0").unwrap(),
                 requirements: [].into(),
                 retirement_status: None,
                 outer_checksum: vec![
