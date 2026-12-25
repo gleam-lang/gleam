@@ -13,6 +13,10 @@
   could throw on a matching value on the JavaScript target.
   ([John Downey](https://github.com/jtdowney))
 
+- The "Add omitted labels" code action is no longer offered when all available
+  labels are already used.
+  ([0xda157](https://github.com/0xda157))
+
 ## v1.20.0-rc2 - 2026-12-27
 
 ### Bug fixes
