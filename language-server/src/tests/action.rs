@@ -12611,6 +12611,28 @@ pub fn labelled(a a, b b) { todo }
 }
 
 #[test]
+fn add_omitted_labels_not_offered_record_with_all_labels() {
+    assert_no_code_actions!(
+        ADD_OMITTED_LABELS,
+        r#"type User { User(name: String, id: Int) }
+
+fn go() { User(name: "", id: 0) }"#,
+        find_position_of("User").nth_occurrence(3).to_selection()
+    );
+}
+
+#[test]
+fn add_omitted_labels_not_offered_function_with_all_available_labels() {
+    assert_no_code_actions!(
+        ADD_OMITTED_LABELS,
+        r#"fn go() { partially_labelled(1, b: 2) }
+
+fn partially_labelled(a, b b) { todo }"#,
+        find_position_of("partially_labelled").to_selection()
+    );
+}
+
+#[test]
 fn extract_function() {
     assert_code_action!(
         EXTRACT_FUNCTION,

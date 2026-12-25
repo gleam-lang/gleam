@@ -5,6 +5,14 @@
 
 # Changelog
 
+## Unreleased
+
+### Bug fixes
+
+- The "Add omitted labels" code action is no longer offered when there are no
+  labels to add.
+  ([0xda157](https://github.com/0xda157))
+
 ## v1.20.0-rc1 - 2026-12-19
 
 ### Compiler

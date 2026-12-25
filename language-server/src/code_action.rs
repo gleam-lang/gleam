@@ -10754,9 +10754,8 @@ pub struct AddOmittedLabels<'a> {
 struct CallArgumentWithOmittedLabel {
     location: SrcSpan,
 
-    /// If the argument has a label this will be the label we can use for it.
-    ///
-    omitted_label: Option<EcoString>,
+    /// The argument's label that we can use for it.
+    omitted_label: EcoString,
 
     /// If the argument is a variable that has the same name as the omitted label
     /// and could use the shorthand syntax.
@@ -10785,10 +10784,12 @@ impl<'a> AddOmittedLabels<'a> {
             return vec![];
         };
 
+        if call_arguments.is_empty() {
+            return vec![];
+        }
+
         for call_argument in call_arguments {
-            let Some(label) = call_argument.omitted_label else {
-                continue;
-            };
+            let label = call_argument.omitted_label;
             if call_argument.can_use_shorthand_syntax {
                 self.edits.insert(call_argument.location.end, ":".into());
             } else {
@@ -10862,14 +10863,17 @@ impl<'ast> ast::visit::Visit<'ast> for AddOmittedLabels<'ast> {
                 continue;
             }
 
-            let label = argument_index_to_label
+            let Some(label) = argument_index_to_label
                 .get(&(index as u32))
                 .cloned()
-                .cloned();
+                .cloned()
+            else {
+                continue;
+            };
 
-            let can_use_shorthand_syntax = match (&label, &argument.value) {
-                (Some(label), TypedExpr::Var { name, .. }) => name == label,
-                (Some(_) | None, _) => false,
+            let can_use_shorthand_syntax = match &argument.value {
+                TypedExpr::Var { name, .. } => name == &label,
+                _ => false,
             };
 
             omitted_labels.push(CallArgumentWithOmittedLabel {
