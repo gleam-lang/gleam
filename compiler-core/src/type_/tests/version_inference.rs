@@ -417,7 +417,7 @@ pub fn main(x) {
 
 // https://github.com/gleam-lang/gleam/issues/5607
 #[test]
-fn field_access_in_pattern_segment_size_requires_v1_20() {
+fn field_access_in_pattern_segment_size_requires_v1_21() {
     let version = infer_version(
         "
 pub type Header {
@@ -431,12 +431,12 @@ pub fn main(header: Header, x) {
   }
 }",
     );
-    assert_eq!(version, Version::new(1, 20, 0));
+    assert_eq!(version, Version::new(1, 21, 0));
 }
 
 // https://github.com/gleam-lang/gleam/issues/5607
 #[test]
-fn field_access_in_pattern_segment_size_expression_requires_v1_20() {
+fn field_access_in_pattern_segment_size_expression_requires_v1_21() {
     let version = infer_version(
         "
 pub type Header {
@@ -450,7 +450,7 @@ pub fn main(header: Header, x) {
   }
 }",
     );
-    assert_eq!(version, Version::new(1, 20, 0));
+    assert_eq!(version, Version::new(1, 21, 0));
 }
 
 #[test]
