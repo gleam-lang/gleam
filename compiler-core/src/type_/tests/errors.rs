@@ -2287,7 +2287,7 @@ pub fn main() {
 }
 
 #[test]
-fn unknown_module_does_not_suggest_importing_module_imported_with_alias() {
+fn unknown_module_suggests_alias_for_module_imported_with_alias() {
     assert_module_error!(
         ("gleam/io", "pub fn println(message: String) {}"),
         "

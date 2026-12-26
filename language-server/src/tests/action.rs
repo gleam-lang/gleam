@@ -2931,7 +2931,7 @@ pub fn main() {
 }
 
 #[test]
-fn test_no_action_to_import_module_imported_with_alias() {
+fn test_rename_module_to_imported_alias() {
     let src = r#"
 import gleam/io as gleam_io
 
@@ -2940,8 +2940,8 @@ pub fn main() {
 }
 "#;
 
-    assert_no_code_actions!(
-        "Import `gleam/io`",
+    assert_code_action!(
+        "Did you mean `gleam_io`",
         TestProject::for_source(src)
             .add_hex_module("gleam/io", "pub fn println(message: String) {}"),
         find_position_of("io.").select_until(find_position_of("println"))
