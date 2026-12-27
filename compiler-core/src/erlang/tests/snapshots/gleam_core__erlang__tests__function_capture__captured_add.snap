@@ -23,7 +23,7 @@ add(X, Y) ->
 
 -spec main() -> integer().
 main() ->
-    Add_one = fun(_capture) ->
-        add(_capture, 1)
+    Add_one = fun(_argument) ->
+        add(_argument, 1)
     end,
     One = Add_one(0).
