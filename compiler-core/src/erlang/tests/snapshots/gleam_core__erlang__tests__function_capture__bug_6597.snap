@@ -1,0 +1,38 @@
+---
+source: compiler-core/src/erlang/tests/function_capture.rs
+expression: "\nfn adder() {\n  fn(a, b) { a + b }\n}\n\npub fn main() {\n  let tmp = 1\n  let add_one = adder()(tmp, _)\n  add_one(2)\n}\n        "
+---
+----- SOURCE CODE
+
+fn adder() {
+  fn(a, b) { a + b }
+}
+
+pub fn main() {
+  let tmp = 1
+  let add_one = adder()(tmp, _)
+  add_one(2)
+}
+        
+
+----- COMPILED ERLANG
+-module(my@mod).
+-compile([no_auto_import, nowarn_ignored, nowarn_unused_vars, nowarn_unused_function, nowarn_nomatch, inline]).
+-export([main/0]).
+
+-spec adder() -> fun((integer(), integer()) -> integer()).
+adder() ->
+    fun(A, B) ->
+        A + B
+    end.
+
+-spec main() -> integer().
+main() ->
+    Tmp = 1,
+    Add_one = begin
+        _captured = adder(),
+        fun(_argument) ->
+            _captured(Tmp, _argument)
+        end
+    end,
+    Add_one(2).

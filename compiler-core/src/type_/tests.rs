@@ -30,6 +30,7 @@ mod echo;
 mod errors;
 mod exhaustiveness;
 mod externals;
+mod function_capture;
 mod functions;
 mod guards;
 mod imports;

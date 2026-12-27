@@ -1099,7 +1099,7 @@ pub fn select_suggestion<'a>(target: &str, options: &'a [EcoString]) -> Option<&
     // Filter and sort options based on edit distance.
     options
         .iter()
-        .filter(|&option| option != ast::CAPTURE_VARIABLE)
+        .filter(|&option| option != ast::CAPTURE_PARAMETER_VARIABLE)
         .sorted()
         .filter_map(|option| {
             edit_distance_with_substrings(option, target, threshold)

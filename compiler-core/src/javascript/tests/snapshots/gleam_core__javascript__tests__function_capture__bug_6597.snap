@@ -1,0 +1,32 @@
+---
+source: compiler-core/src/javascript/tests/function_capture.rs
+expression: "\nfn adder() {\n  fn(a, b) { a + b }\n}\n\npub fn main() {\n  let tmp = 1\n  let add_one = adder()(tmp, _)\n  add_one(2)\n}\n        "
+---
+----- SOURCE CODE
+
+fn adder() {
+  fn(a, b) { a + b }
+}
+
+pub fn main() {
+  let tmp = 1
+  let add_one = adder()(tmp, _)
+  add_one(2)
+}
+        
+
+----- COMPILED JAVASCRIPT
+function adder() {
+  return (a, b) => { return a + b; };
+}
+
+export function main() {
+  let tmp = 1;
+  let _block;
+  {
+    let _captured = adder();
+    _block = (_argument) => { return _captured(tmp, _argument); };
+  }
+  let add_one = _block;
+  return add_one(2);
+}

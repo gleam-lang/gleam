@@ -46,7 +46,8 @@ pub const USE_ASSIGNMENT_VARIABLE: &str = "_use";
 pub const RECORD_UPDATE_VARIABLE: &str = "_record";
 pub const ASSERT_FAIL_VARIABLE: &str = "_assert_fail";
 pub const ASSERT_SUBJECT_VARIABLE: &str = "_assert_subject";
-pub const CAPTURE_VARIABLE: &str = "_capture";
+pub const CAPTURE_PARAMETER_VARIABLE: &str = "_argument";
+pub const CAPTURE_FUNCTION_VARIABLE: &str = "_captured";
 pub const BLOCK_VARIABLE: &str = "_block";
 
 pub trait HasLocation {
@@ -291,7 +292,7 @@ impl<A> Arg<A> {
 
     pub fn is_capture_hole(&self) -> bool {
         match &self.names {
-            ArgNames::Named { name, .. } if name == CAPTURE_VARIABLE => true,
+            ArgNames::Named { name, .. } if name == CAPTURE_PARAMETER_VARIABLE => true,
             ArgNames::Discard { .. }
             | ArgNames::LabelledDiscard { .. }
             | ArgNames::Named { .. }
@@ -1905,7 +1906,7 @@ impl CallArg<TypedExpr> {
 
     pub fn is_capture_hole(&self) -> bool {
         match &self.value {
-            TypedExpr::Var { name, .. } => name == CAPTURE_VARIABLE,
+            TypedExpr::Var { name, .. } => name == CAPTURE_PARAMETER_VARIABLE,
             TypedExpr::Int { .. }
             | TypedExpr::Float { .. }
             | TypedExpr::String { .. }
@@ -2016,7 +2017,7 @@ impl CallArg<TypedConstant> {
 impl CallArg<UntypedExpr> {
     pub fn is_capture_hole(&self) -> bool {
         match &self.value {
-            UntypedExpr::Var { name, .. } => name == CAPTURE_VARIABLE,
+            UntypedExpr::Var { name, .. } => name == CAPTURE_PARAMETER_VARIABLE,
             UntypedExpr::Int { .. }
             | UntypedExpr::Float { .. }
             | UntypedExpr::String { .. }

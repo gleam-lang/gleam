@@ -61,9 +61,9 @@ use crate::Warning;
 use crate::analyse::Inferred;
 use crate::ast::{
     Arg, ArgNames, Assert, AssignName, Assignment, AssignmentKind, BinOp, BitArrayOption,
-    BitArraySegment, BitArraySize, CAPTURE_VARIABLE, CallArg, Clause, ClauseGuard, Constant,
-    CustomType, Definition, Function, FunctionLiteralKind, HasLocation, Import, IntOperator,
-    Module, ModuleConstant, Pattern, Publicity, RecordBeingUpdated, RecordConstructor,
+    BitArraySegment, BitArraySize, CAPTURE_PARAMETER_VARIABLE, CallArg, Clause, ClauseGuard,
+    Constant, CustomType, Definition, Function, FunctionLiteralKind, HasLocation, Import,
+    IntOperator, Module, ModuleConstant, Pattern, Publicity, RecordBeingUpdated, RecordConstructor,
     RecordConstructorArg, RecordUpdateArg, Statement, StringPrefixLeftSideAssignment, TailPattern,
     TargetedDefinition, TodoKind, TypeAlias, TypeAst, TypeAstConstructor, TypeAstConstructorName,
     TypeAstFn, TypeAstHole, TypeAstTuple, TypeAstVar, UnqualifiedImport, UntypedArg, UntypedClause,
@@ -5479,7 +5479,7 @@ pub fn make_call(
                     location: arg_location,
                     value: UntypedExpr::Var {
                         location: discard_location,
-                        name: CAPTURE_VARIABLE.into(),
+                        name: CAPTURE_PARAMETER_VARIABLE.into(),
                     },
                 })
             }
@@ -5508,7 +5508,7 @@ pub fn make_call(
                 location: hole_location,
                 annotation: None,
                 names: ArgNames::Named {
-                    name: CAPTURE_VARIABLE.into(),
+                    name: CAPTURE_PARAMETER_VARIABLE.into(),
                     location: hole_location,
                 },
                 type_: (),

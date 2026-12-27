@@ -18,12 +18,12 @@ add(X, Y) ->
 -spec go() -> integer().
 go() ->
     _pipe = 1,
-    _pipe@1 = fun(_capture) ->
-        add(_capture, 1)
+    _pipe@1 = fun(_argument) ->
+        add(_argument, 1)
     end(_pipe),
-    _pipe@2 = fun(_capture) ->
-        add(2, _capture)
+    _pipe@2 = fun(_argument) ->
+        add(2, _argument)
     end(_pipe@1),
-    fun(_capture) ->
-        add(_capture, 3)
+    fun(_argument) ->
+        add(_argument, 3)
     end(_pipe@2).

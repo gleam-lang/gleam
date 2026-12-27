@@ -1308,7 +1308,9 @@ impl<'a, 'doc> Formatter<'a> {
                 ..
             } => self.block(arena, location, statements, false),
 
-            UntypedExpr::Var { name, .. } if name == CAPTURE_VARIABLE => UNDERSCORE_DOCUMENT,
+            UntypedExpr::Var { name, .. } if name == CAPTURE_PARAMETER_VARIABLE => {
+                UNDERSCORE_DOCUMENT
+            }
 
             UntypedExpr::Var { name, .. } => name.to_doc(arena),
 
