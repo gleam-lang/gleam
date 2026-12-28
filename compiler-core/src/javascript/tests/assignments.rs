@@ -370,3 +370,15 @@ pub fn go() {
 "#,
     );
 }
+
+// https://github.com/gleam-lang/gleam/issues/6603
+#[test]
+fn assert_nested_non_empty_list_without_bindings() {
+    assert_js!(
+        r#"
+pub fn go(x) {
+  let assert Ok([_, ..]) = x
+}
+"#,
+    );
+}
