@@ -10747,14 +10747,14 @@ pub struct AddOmittedLabels<'a> {
     module: &'a Module,
     params: &'a CodeActionParams,
     edits: TextEdits<'a>,
-    arguments_and_omitted_labels: Option<Vec<CallArgumentWithOmittedLabel>>,
+    arguments_and_omitted_labels: Option<Vec<CallArgumentWithOmittedLabel<'a>>>,
 }
 
-struct CallArgumentWithOmittedLabel {
+struct CallArgumentWithOmittedLabel<'a> {
     location: SrcSpan,
 
     /// The argument's label that we can use for it.
-    omitted_label: EcoString,
+    omitted_label: &'a EcoString,
 
     /// If the argument is a variable that has the same name as the omitted label
     /// and could use the shorthand syntax.
@@ -10862,16 +10862,12 @@ impl<'ast> ast::visit::Visit<'ast> for AddOmittedLabels<'ast> {
                 continue;
             }
 
-            let Some(label) = argument_index_to_label
-                .get(&(index as u32))
-                .cloned()
-                .cloned()
-            else {
+            let Some(label) = argument_index_to_label.get(&(index as u32)) else {
                 continue;
             };
 
             let can_use_shorthand_syntax = match &argument.value {
-                TypedExpr::Var { name, .. } => name == &label,
+                TypedExpr::Var { name, .. } => name == *label,
                 _ => false,
             };
 
