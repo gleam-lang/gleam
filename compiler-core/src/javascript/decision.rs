@@ -110,6 +110,7 @@ enum CaseBody<'a, 'doc> {
     If {
         check: Document<'a, 'doc>,
         body: Document<'a, 'doc>,
+        fallback_decision: &'a Decision,
     },
     /// A sequence of statements. This must be wrapped as the body of an `if` or
     /// `else` statement.
@@ -137,7 +138,7 @@ enum CaseBody<'a, 'doc> {
 impl<'a, 'doc> CaseBody<'a, 'doc> {
     fn into_doc(self, arena: &'doc DocumentArena<'a, 'doc>) -> Document<'a, 'doc> {
         match self {
-            CaseBody::If { check, body } => docvec![
+            CaseBody::If { check, body, .. } => docvec![
                 arena,
                 IF_SPACE_OPEN_PAREN_DOCUMENT,
                 EMPTY_BREAK_DOCUMENT
@@ -668,7 +669,15 @@ impl<'a, 'doc> CasePrinter<'_, '_, 'a, '_, 'doc> {
                 //   ...
                 // }
                 // ```
-                CaseBody::If { check, body } => (
+                //
+                // This only works if the outer `if` also does nothing when its
+                // check fails. Otherwise a failing `y` would end up running the
+                // outer `else` branch.
+                CaseBody::If {
+                    check,
+                    body,
+                    fallback_decision,
+                } if fallback_decision == fallback => (
                     docvec![
                         arena,
                         check_doc,
@@ -724,7 +733,9 @@ impl<'a, 'doc> CasePrinter<'_, '_, 'a, '_, 'doc> {
                     if_body,
                 ),
 
-                if_else @ CaseBody::IfElse { .. } => (check_doc, if_else.into_doc(arena)),
+                if_ @ (CaseBody::If { .. } | CaseBody::IfElse { .. }) => {
+                    (check_doc, if_.into_doc(arena))
+                }
 
                 CaseBody::Statements(document) | CaseBody::IfElseChain(document) => {
                     (check_doc, document)
@@ -736,6 +747,7 @@ impl<'a, 'doc> CasePrinter<'_, '_, 'a, '_, 'doc> {
                 _ if i == 0 => CaseBody::If {
                     check: check_doc,
                     body,
+                    fallback_decision: fallback,
                 },
                 // If this is the second check, the `if` becomes `else if`
                 CaseBody::If { .. } | CaseBody::IfElse { .. } => CaseBody::IfElseChain(docvec![
@@ -781,6 +793,7 @@ impl<'a, 'doc> CasePrinter<'_, '_, 'a, '_, 'doc> {
         } else if let CaseBody::If {
             check,
             body: if_body,
+            ..
         } = if_
         {
             // When the `if` body is empty the check gets negated and the else
@@ -947,6 +960,7 @@ impl<'a, 'doc> CasePrinter<'_, '_, 'a, '_, 'doc> {
             CaseBody::If {
                 check,
                 body: if_true,
+                fallback_decision: if_false,
             }
         } else {
             CaseBody::IfElse {

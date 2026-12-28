@@ -5,6 +5,14 @@
 
 # Changelog
 
+## Unreleased
+
+### Bug fixes
+
+- Fixed a bug where `let assert` with a nested pattern such as `Ok([_, ..])`
+  could throw on a matching value on the JavaScript target.
+  ([John Downey](https://github.com/jtdowney))
+
 ## v1.20.0-rc2 - 2026-12-27
 
 ### Bug fixes
