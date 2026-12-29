@@ -4,7 +4,7 @@
 use crate::ast::{RecordConstructorArg, TypeAst};
 use crate::diagnostic::{ExtraLabel, Label};
 use crate::error::{wrap, wrap_format};
-use crate::parse::Token;
+use crate::parse::{Token, UnsupportedOperatorKind};
 use ecow::EcoString;
 use itertools::Itertools;
 use src_span::SrcSpan;
@@ -48,9 +48,6 @@ pub enum LexicalErrorType {
     },
     InvalidTripleEqual,
     MergeConflictIndicator,
-    /// Operators that commonly exist in procedural language, but do
-    /// not exist in Gleam. e.g. `++`, `-=`, `/=`, `%=`, `+=`, `*=`
-    UnsupportedProceduralOperator,
     /// A character was encountered that visually looks like a correct
     /// character, but in reality it's some other unicode characters.
     /// For example, a non-breaking-space instead of a regular space.
@@ -113,6 +110,9 @@ pub enum ParseErrorType {
     InvalidTupleAccess,     // only positive int literals for tuple access
     LexError {
         error: LexicalError,
+    },
+    UnsupportedOperator {
+        error: UnsupportedOperatorKind,
     },
     NestedBitArrayPattern,        // <<<<1>>, 2>>, <<1>> is not allowed in there
     NoLetBinding, // Bindings and rebinds always require let and must always bind to a value.
@@ -399,6 +399,17 @@ utf16_codepoint, utf32_codepoint, signed, unsigned, big, little, native, size, u
                 }
             }
 
+            ParseErrorType::UnsupportedOperator { error: op_err } => {
+                let label_text = "Unknown operator".into();
+                let (hint, text) = op_err.to_parse_error_info();
+                ParseErrorDetails {
+                    text,
+                    hint,
+                    label_text,
+                    extra_labels: vec![],
+                }
+            }
+
             ParseErrorType::NestedBitArrayPattern => ParseErrorDetails {
                 text: "".into(),
                 hint: None,
@@ -529,6 +540,7 @@ utf16_codepoint, utf32_codepoint, signed, unsigned, big, little, native, size, u
                     Token::CommentDoc { .. } => "a comment".to_string(),
                     Token::DiscardName { .. } => "a discard name".to_string(),
                     Token::Name { .. } | Token::UpName { .. } => "a name".to_string(),
+                    Token::UnsupportedOperator { value, .. } => value.to_string(),
                     _ if token.is_reserved_word() => format!("the keyword {token}"),
                     Token::LeftParen
                     | Token::RightParen
@@ -1009,22 +1021,6 @@ and the chunk section is the checked-out code which is being rebased.
 More information can be found in the official git documentation:
 https://git-scm.com/book/en/v2/Git-Tools-Advanced-Merging#_checking_out_conflicts"
                         .into(),
-                ],
-            ),
-            LexicalErrorType::UnsupportedProceduralOperator => (
-                "Unknown operator",
-                vec![
-                    "Gleam is an immutable language and does not have any operators that
-change the value of an existing variable. You might want to create a
-new variable with the same name as the previous one:
-
-    let wibble = 10
-    let blobby = wibble
-    let wibble = wibble + 20
-    assert wibble == 30
-    assert blobby == 10
-"
-                    .into(),
                 ],
             ),
             LexicalErrorType::VisuallySimilarInvalidCharacter { name, correct } => (

@@ -1,0 +1,21 @@
+---
+source: compiler-core/src/parse/tests.rs
+assertion_line: 399
+expression: "let wobble: List(Int) = [32]\nwobble++"
+---
+----- SOURCE CODE
+let wobble: List(Int) = [32]
+wobble++
+
+----- ERROR
+error: Syntax error
+  ┌─ /src/parse/error.gleam:2:7
+  │
+2 │ wobble++
+  │       ^^ Unknown operator
+
+Gleam does not support `++` operator, neither for mutable increment
+nor for string/list concatenation.
+
+Hint: create new varible if you want to increment a number, use `<>`
+operator for strings, or use `append` function from a respective module.

@@ -8,6 +8,46 @@ use ecow::EcoString;
 
 use crate::parse::LiteralFloatValue;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnsupportedOperatorKind {
+    Procedural,       // `+=`, `-=`, `*=`, `/=`, `%=`, postfix/prefix `++`, etc.
+    PlusPlus,         // `++` is often used either as increment or concatenation operator
+    MultiplyMultiply, // `**` is often used as power operator
+}
+
+impl UnsupportedOperatorKind {
+    pub fn to_parse_error_info(&self) -> (Option<String>, String) {
+        match self {
+            UnsupportedOperatorKind::Procedural => (
+                None,
+                [
+                    "Gleam is an immutable language and does not have any operators that",
+                    "change the value of an existing variable. You might want to create a",
+                    "new variable with the same name as the previous one:",
+                    "",
+                    "   let wibble = 10",
+                    "   let blobby = wibble",
+                    "   let wibble = wibble + 20",
+                    "   assert wibble == 30",
+                    "   assert blobby == 10",
+                ]
+                .join("\n"),
+            ),
+            UnsupportedOperatorKind::PlusPlus => (
+                Some(
+                    "use `<>` operator for strings or `append` function from a respective module."
+                        .into(),
+                ),
+                "Gleam does not support `++` operator for string/list concatenation.".into(),
+            ),
+            UnsupportedOperatorKind::MultiplyMultiply => (
+                Some("use `power` function from a respective module.".into()),
+                "Gleam does not support `**` operator for exponentiation.".into(),
+            ),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Token {
     Name {
@@ -108,6 +148,11 @@ pub enum Token {
     Todo,
     Type,
     Use,
+    // These tokens are used only for diagnostics
+    UnsupportedOperator {
+        value: EcoString,
+        error_value: UnsupportedOperatorKind,
+    },
 }
 
 impl Token {
@@ -133,6 +178,9 @@ impl Token {
             Self::Plus | Self::PlusDot | Self::Minus | Self::MinusDot => Some(6),
 
             Self::Star | Self::StarDot | Self::Slash | Self::SlashDot | Self::Percent => Some(7),
+
+            // We need to treat it as an operator but don't care about the actual value
+            Self::UnsupportedOperator { .. } => Some(u8::MAX),
 
             Self::Name { .. }
             | Self::UpName { .. }
@@ -222,6 +270,7 @@ impl Token {
             | Token::Float { .. }
             | Token::String { .. }
             | Token::CommentDoc { .. }
+            | Token::UnsupportedOperator { .. }
             | Token::LeftParen
             | Token::RightParen
             | Token::LeftSquare
@@ -285,6 +334,10 @@ impl fmt::Display for Token {
             | Token::Float {
                 value,
                 float_value: _,
+            }
+            | Token::UnsupportedOperator {
+                value,
+                error_value: _,
             }
             | Token::String { value } => value.as_str(),
             Token::AmperAmper => "&&",

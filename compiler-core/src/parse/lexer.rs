@@ -3,7 +3,7 @@
 
 use crate::parse::LiteralFloatValue;
 use crate::parse::error::{LexicalError, LexicalErrorType};
-use crate::parse::token::Token;
+use crate::parse::token::{Token, UnsupportedOperatorKind};
 use src_span::SrcSpan;
 use std::char;
 use std::ops::Neg;
@@ -227,16 +227,29 @@ impl<'a> Lexer<'a> {
                         let token_end = self.get_position();
                         self.emit((token_start, Token::PlusDot, token_end));
                     }
-                    Some('=' | '+') => {
+                    Some('=') => {
                         let _ = self.next_char();
                         let token_end = self.get_position();
-                        return Err(LexicalError {
-                            error: LexicalErrorType::UnsupportedProceduralOperator,
-                            location: SrcSpan {
-                                start: token_start,
-                                end: token_end,
+                        self.emit((
+                            token_start,
+                            Token::UnsupportedOperator {
+                                value: "+=".into(),
+                                error_value: UnsupportedOperatorKind::Procedural,
                             },
-                        });
+                            token_end,
+                        ));
+                    }
+                    Some('+') => {
+                        let _ = self.next_char();
+                        let token_end = self.get_position();
+                        self.emit((
+                            token_start,
+                            Token::UnsupportedOperator {
+                                value: "++".into(),
+                                error_value: UnsupportedOperatorKind::PlusPlus,
+                            },
+                            token_end,
+                        ));
                     }
                     _ => {
                         let token_end = self.get_position();
@@ -256,13 +269,26 @@ impl<'a> Lexer<'a> {
                     Some('=') => {
                         let _ = self.next_char();
                         let token_end = self.get_position();
-                        return Err(LexicalError {
-                            error: LexicalErrorType::UnsupportedProceduralOperator,
-                            location: SrcSpan {
-                                start: token_start,
-                                end: token_end,
+                        self.emit((
+                            token_start,
+                            Token::UnsupportedOperator {
+                                value: "*=".into(),
+                                error_value: UnsupportedOperatorKind::Procedural,
                             },
-                        });
+                            token_end,
+                        ));
+                    }
+                    Some('*') => {
+                        let _ = self.next_char();
+                        let token_end = self.get_position();
+                        self.emit((
+                            token_start,
+                            Token::UnsupportedOperator {
+                                value: "**".into(),
+                                error_value: UnsupportedOperatorKind::MultiplyMultiply,
+                            },
+                            token_end,
+                        ));
                     }
                     _ => {
                         let token_end = self.get_position();
@@ -287,13 +313,14 @@ impl<'a> Lexer<'a> {
                     Some('=') => {
                         let _ = self.next_char();
                         let token_end = self.get_position();
-                        return Err(LexicalError {
-                            error: LexicalErrorType::UnsupportedProceduralOperator,
-                            location: SrcSpan {
-                                start: token_start,
-                                end: token_end,
+                        self.emit((
+                            token_start,
+                            Token::UnsupportedOperator {
+                                value: "/=".into(),
+                                error_value: UnsupportedOperatorKind::Procedural,
                             },
-                        });
+                            token_end,
+                        ));
                     }
                     _ => {
                         let token_end = self.get_position();
@@ -308,13 +335,14 @@ impl<'a> Lexer<'a> {
                     Some('=') => {
                         let _ = self.next_char();
                         let token_end = self.get_position();
-                        return Err(LexicalError {
-                            error: LexicalErrorType::UnsupportedProceduralOperator,
-                            location: SrcSpan {
-                                start: token_start,
-                                end: token_end,
+                        self.emit((
+                            token_start,
+                            Token::UnsupportedOperator {
+                                value: "%=".into(),
+                                error_value: UnsupportedOperatorKind::Procedural,
                             },
-                        });
+                            token_end,
+                        ));
                     }
                     _ => {
                         let token_end = self.get_position();
@@ -381,13 +409,14 @@ impl<'a> Lexer<'a> {
                     Some('=') => {
                         let _ = self.next_char();
                         let token_end = self.get_position();
-                        return Err(LexicalError {
-                            error: LexicalErrorType::UnsupportedProceduralOperator,
-                            location: SrcSpan {
-                                start: token_start,
-                                end: token_end,
+                        self.emit((
+                            token_start,
+                            Token::UnsupportedOperator {
+                                value: "-=".into(),
+                                error_value: UnsupportedOperatorKind::Procedural,
                             },
-                        });
+                            token_end,
+                        ));
                     }
                     _ => {
                         let token_end = self.get_position();

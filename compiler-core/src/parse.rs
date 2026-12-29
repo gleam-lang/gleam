@@ -92,7 +92,7 @@ use std::cmp::Ordering;
 use std::collections::{HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
-pub use token::Token;
+pub use token::{Token, UnsupportedOperatorKind};
 use vec1::{Vec1, vec1};
 
 #[cfg(test)]
@@ -480,6 +480,16 @@ where
                 self.token0 = Some((op_s, t, op_e));
                 break;
             };
+
+            match t {
+                Token::UnsupportedOperator { error_value, .. } => {
+                    return parse_error(
+                        ParseErrorType::UnsupportedOperator { error: error_value },
+                        SrcSpan::new(op_s, op_e),
+                    );
+                }
+                _ => {}
+            }
 
             expression_unit_context = if t == Token::Pipe {
                 ExpressionUnitContext::FollowingPipe
@@ -884,6 +894,23 @@ where
                         );
                     }
                 }
+            }
+
+            // Turn list concatenation into a prefix increment operator
+            Some((
+                start,
+                Token::UnsupportedOperator {
+                    error_value: UnsupportedOperatorKind::PlusPlus,
+                    ..
+                },
+                end,
+            )) => {
+                return parse_error(
+                    ParseErrorType::UnsupportedOperator {
+                        error: UnsupportedOperatorKind::Procedural,
+                    },
+                    SrcSpan { start, end },
+                );
             }
 
             t0 => {
@@ -1856,6 +1883,16 @@ where
                 self.token0 = Some((op_s, t, op_e));
                 break;
             };
+
+            match t {
+                Token::UnsupportedOperator { error_value, .. } => {
+                    return parse_error(
+                        ParseErrorType::UnsupportedOperator { error: error_value },
+                        SrcSpan::new(op_s, op_e),
+                    );
+                }
+                _ => {}
+            }
 
             // Is Op
             self.advance();
@@ -3458,16 +3495,25 @@ where
                 break;
             };
 
-            if operator == Token::Pipe {
-                return parse_error(
-                    ParseErrorType::UnexpectedToken {
-                        token: operator,
-                        expected: vec!["<>".into(), "A new definition".into()],
-                        hint: Some("Pipelines are not allowed in constants".into()),
-                        missing_token: None,
-                    },
-                    SrcSpan::new(operator_start, operator_end),
-                );
+            match operator {
+                Token::Pipe => {
+                    return parse_error(
+                        ParseErrorType::UnexpectedToken {
+                            token: operator,
+                            expected: vec!["<>".into(), "A new definition".into()],
+                            hint: Some("Pipelines are not allowed in constants".into()),
+                            missing_token: None,
+                        },
+                        SrcSpan::new(operator_start, operator_end),
+                    );
+                }
+                Token::UnsupportedOperator { error_value, .. } => {
+                    return parse_error(
+                        ParseErrorType::UnsupportedOperator { error: error_value },
+                        SrcSpan::new(operator_start, operator_end),
+                    );
+                }
+                _ => {}
             }
 
             // Is Op
@@ -4395,6 +4441,11 @@ functions are declared separately from types.";
                 | Token::Todo
                 | Token::Type
                 | Token::Use => parse_error(ParseErrorType::ExpectedName, SrcSpan { start, end }),
+                // Special case: unsupported operator
+                Token::UnsupportedOperator { error_value, .. } => parse_error(
+                    ParseErrorType::UnsupportedOperator { error: error_value },
+                    SrcSpan::new(start, end),
+                ),
             },
             None => parse_error(ParseErrorType::UnexpectedEof, SrcSpan { start: 0, end: 0 }),
         }
@@ -4481,6 +4532,11 @@ functions are declared separately from types.";
                 | Token::Todo
                 | Token::Type
                 | Token::Use => parse_error(ParseErrorType::ExpectedUpName, SrcSpan { start, end }),
+                // Special case: unsupported operator
+                Token::UnsupportedOperator { error_value, .. } => parse_error(
+                    ParseErrorType::UnsupportedOperator { error: error_value },
+                    SrcSpan::new(start, end),
+                ),
             },
             None => parse_error(ParseErrorType::UnexpectedEof, SrcSpan { start: 0, end: 0 }),
         }
@@ -5091,6 +5147,7 @@ fn token_to_binop(t: &Token) -> Option<BinOp> {
         | Token::Float { .. }
         | Token::String { .. }
         | Token::CommentDoc { .. }
+        | Token::UnsupportedOperator { .. }
         | Token::LeftParen
         | Token::RightParen
         | Token::LeftSquare
@@ -5154,6 +5211,7 @@ fn token_to_bit_array_size_operator(t: &Token) -> Option<IntOperator> {
         | Token::Float { .. }
         | Token::String { .. }
         | Token::CommentDoc { .. }
+        | Token::UnsupportedOperator { .. }
         | Token::LeftParen
         | Token::RightParen
         | Token::LeftSquare
