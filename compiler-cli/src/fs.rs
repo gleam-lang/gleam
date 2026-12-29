@@ -6,8 +6,8 @@ use gleam_core::{
     build::{NullTelemetry, Target},
     error::{Error, FileIoAction, FileIoCause, FileKind, OS, ShellCommandFailureReason, parse_os},
     io::{
-        BeamCompilerIO, Command, CommandExecutor, CompileUnit, Content, DirEntry, FileSystemReader,
-        FileSystemWriter, OutputFile, ReadDir, Stdio, WrappedReader, is_native_file_extension,
+        BeamCompilerIO, Command, CommandExecutor, CompileUnit, Content, DirEntry, FileReader,
+        FileSystemReader, FileSystemWriter, OutputFile, ReadDir, Stdio, is_native_file_extension,
     },
     manifest::Manifest,
     paths::ProjectPaths,
@@ -133,7 +133,7 @@ impl FileSystemReader for ProjectIO {
         path.is_dir()
     }
 
-    fn reader(&self, path: &Utf8Path) -> Result<WrappedReader, Error> {
+    fn reader(&self, path: &Utf8Path) -> Result<FileReader, Error> {
         reader(path)
     }
 
@@ -685,7 +685,7 @@ pub fn read_bytes(path: impl AsRef<Utf8Path>) -> Result<Vec<u8>, Error> {
     })
 }
 
-pub fn reader(path: impl AsRef<Utf8Path>) -> Result<WrappedReader, Error> {
+pub fn reader(path: impl AsRef<Utf8Path>) -> Result<FileReader, Error> {
     let path = path.as_ref();
     tracing::debug!(path=?path,"opening_file_reader");
 
@@ -696,7 +696,7 @@ pub fn reader(path: impl AsRef<Utf8Path>) -> Result<WrappedReader, Error> {
         cause: FileIoCause::std_io(error),
     })?;
 
-    Ok(WrappedReader::new(path, Box::new(reader)))
+    Ok(FileReader::new(path, Box::new(reader)))
 }
 
 pub fn buffered_reader<P: AsRef<Utf8Path>>(path: P) -> Result<impl BufRead, Error> {

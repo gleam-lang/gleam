@@ -32,8 +32,8 @@ use gleam_core::{
     build::Origin,
     config::PackageConfig,
     io::{
-        BeamCompilerIO, Command, CommandExecutor, CompileUnit, FileSystemReader, FileSystemWriter,
-        ReadDir, WrappedReader, memory::InMemoryFileSystem,
+        BeamCompilerIO, Command, CommandExecutor, CompileUnit, FileReader, FileSystemReader,
+        FileSystemWriter, ReadDir, memory::InMemoryFileSystem,
     },
     manifest::{Base16Checksum, Manifest, ManifestPackage, ManifestPackageSource},
     paths::ProjectPaths,
@@ -169,7 +169,7 @@ impl FileSystemReader for LanguageServerTestIO {
         self.io.read_bytes(path)
     }
 
-    fn reader(&self, path: &Utf8Path) -> Result<WrappedReader> {
+    fn reader(&self, path: &Utf8Path) -> Result<FileReader> {
         self.io.reader(path)
     }
 

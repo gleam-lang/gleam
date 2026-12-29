@@ -10,8 +10,8 @@ use gleam_core::{
     Result,
     error::Error,
     io::{
-        BeamCompilerIO, Command, CommandExecutor, CompileUnit, FileSystemReader, FileSystemWriter,
-        ReadDir, Stdio, WrappedReader, memory::InMemoryFileSystem,
+        BeamCompilerIO, Command, CommandExecutor, CompileUnit, FileReader, FileSystemReader,
+        FileSystemWriter, ReadDir, Stdio, memory::InMemoryFileSystem,
     },
 };
 
@@ -130,7 +130,7 @@ where
         }
     }
 
-    fn reader(&self, path: &Utf8Path) -> Result<WrappedReader> {
+    fn reader(&self, path: &Utf8Path) -> Result<FileReader> {
         self.io.reader(path)
     }
 

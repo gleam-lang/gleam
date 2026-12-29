@@ -5,8 +5,8 @@ use camino::{Utf8Path, Utf8PathBuf};
 use gleam_core::{
     Error, Result,
     io::{
-        BeamCompilerIO, Command, CommandExecutor, CompileUnit, FileSystemReader, FileSystemWriter,
-        ReadDir, Stdio, WrappedReader, memory::InMemoryFileSystem,
+        BeamCompilerIO, Command, CommandExecutor, CompileUnit, FileReader, FileSystemReader,
+        FileSystemWriter, ReadDir, Stdio, memory::InMemoryFileSystem,
     },
 };
 use std::collections::HashSet;
@@ -102,7 +102,7 @@ impl FileSystemReader for WasmFileSystem {
         self.imfs.is_directory(path)
     }
 
-    fn reader(&self, path: &Utf8Path) -> Result<WrappedReader, Error> {
+    fn reader(&self, path: &Utf8Path) -> Result<FileReader, Error> {
         tracing::trace!("reader {:?}", path);
         self.imfs.reader(path)
     }

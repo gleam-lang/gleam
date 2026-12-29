@@ -6,7 +6,6 @@ pub mod memory;
 use crate::error::{Error, FileIoAction, FileIoCause, FileKind, Result};
 use async_trait::async_trait;
 use debug_ignore::DebugIgnore;
-use flate2::read::GzDecoder;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fmt::Debug,
@@ -15,7 +14,6 @@ use std::{
     time::SystemTime,
     vec::IntoIter,
 };
-use tar::{Archive, Entry};
 
 use camino::{Utf8Component, Utf8Path, Utf8PathBuf};
 
@@ -314,7 +312,7 @@ pub trait FileSystemReader {
     fn read_dir(&self, path: &Utf8Path) -> Result<ReadDir>;
     fn read(&self, path: &Utf8Path) -> Result<String, Error>;
     fn read_bytes(&self, path: &Utf8Path) -> Result<Vec<u8>, Error>;
-    fn reader(&self, path: &Utf8Path) -> Result<WrappedReader, Error>;
+    fn reader(&self, path: &Utf8Path) -> Result<FileReader, Error>;
     fn is_file(&self, path: &Utf8Path) -> bool;
     fn is_same_file(&self, left: &Utf8Path, right: &Utf8Path) -> Result<bool, Error>;
     fn is_directory(&self, path: &Utf8Path) -> bool;
@@ -402,18 +400,29 @@ pub trait FileSystemWriter {
     fn exists(&self, path: &Utf8Path) -> bool;
 }
 
+/// Things that are both readable and seekable, like files.
+pub trait ReadSeek: io::Read + io::Seek {}
+impl<Type: io::Read + io::Seek> ReadSeek for Type {}
+
 #[derive(Debug)]
 /// A wrapper around a Read implementing object that has Gleam's error handling.
-pub struct WrappedReader {
+pub struct FileReader {
     path: Utf8PathBuf,
-    inner: DebugIgnore<Box<dyn io::Read>>,
+    inner: DebugIgnore<Box<dyn ReadSeek>>,
 }
 
-impl WrappedReader {
-    pub fn new(path: &Utf8Path, inner: Box<dyn io::Read>) -> Self {
+impl FileReader {
+    pub fn new(path: &Utf8Path, inner: Box<dyn ReadSeek>) -> Self {
         Self {
             path: path.to_path_buf(),
             inner: DebugIgnore(inner),
+        }
+    }
+
+    pub fn seek_from_start(&mut self, position: u64) -> Result<()> {
+        match self.inner.seek(io::SeekFrom::Start(position)) {
+            Ok(_) => Ok(()),
+            Err(_) => todo!(),
         }
     }
 
@@ -422,13 +431,19 @@ impl WrappedReader {
     }
 }
 
-impl io::Read for WrappedReader {
+impl io::Read for FileReader {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         self.read(buffer)
     }
 }
 
-impl Reader for WrappedReader {
+impl io::Seek for FileReader {
+    fn seek(&mut self, position: io::SeekFrom) -> io::Result<u64> {
+        self.inner.seek(position)
+    }
+}
+
+impl Reader for FileReader {
     fn convert_err<E: std::error::Error>(&self, error: E) -> Error {
         Error::FileIo {
             kind: FileKind::File,
@@ -443,47 +458,6 @@ impl Reader for WrappedReader {
 pub trait HttpClient {
     async fn send(&self, request: http::Request<Vec<u8>>)
     -> Result<http::Response<Vec<u8>>, Error>;
-}
-
-pub trait TarUnpacker {
-    // FIXME: The reader types are restrictive here. We should be more generic
-    // than this.
-    fn io_result_entries<'a>(
-        &self,
-        archive: &'a mut Archive<WrappedReader>,
-    ) -> io::Result<tar::Entries<'a, WrappedReader>>;
-
-    fn entries<'a>(
-        &self,
-        archive: &'a mut Archive<WrappedReader>,
-    ) -> Result<tar::Entries<'a, WrappedReader>> {
-        tracing::debug!("iterating through tar archive");
-        self.io_result_entries(archive)
-            .map_err(|error| Error::ExpandTar {
-                error: error.to_string(),
-            })
-    }
-
-    fn io_result_unpack(
-        &self,
-        path: &Utf8Path,
-        archive: Archive<GzDecoder<Entry<'_, WrappedReader>>>,
-    ) -> io::Result<()>;
-
-    fn unpack(
-        &self,
-        path: &Utf8Path,
-        archive: Archive<GzDecoder<Entry<'_, WrappedReader>>>,
-    ) -> Result<()> {
-        tracing::debug!(path = ?path, "unpacking tar archive");
-        self.io_result_unpack(path, archive)
-            .map_err(|error| Error::FileIo {
-                action: FileIoAction::WriteTo,
-                kind: FileKind::Directory,
-                path: path.to_path_buf(),
-                cause: FileIoCause::std_io(error),
-            })
-    }
 }
 
 #[inline]

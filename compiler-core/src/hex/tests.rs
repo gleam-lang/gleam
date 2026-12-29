@@ -9,25 +9,6 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-struct Untar;
-
-impl TarUnpacker for Untar {
-    fn io_result_entries<'a>(
-        &self,
-        archive: &'a mut Archive<WrappedReader>,
-    ) -> std::io::Result<tar::Entries<'a, WrappedReader>> {
-        archive.entries()
-    }
-
-    fn io_result_unpack(
-        &self,
-        _path: &Utf8Path,
-        _archive: Archive<GzDecoder<tar::Entry<'_, WrappedReader>>>,
-    ) -> std::io::Result<()> {
-        unreachable!("these tests never unpack a package")
-    }
-}
-
 #[derive(Clone)]
 struct TarballHttpClient {
     tarball: Vec<u8>,
@@ -107,7 +88,6 @@ fn downloader(
         Box::new(fs.clone()),
         Box::new(fs.clone()),
         Box::new(http),
-        Box::new(Untar),
         credentials,
         ProjectPaths::new(Utf8PathBuf::from("/project")),
     )
@@ -284,7 +264,7 @@ fn read_release_meta_uses_cached_tarball() {
 }
 
 #[test]
-fn read_release_meta_uses_first_metadata_entry() {
+fn read_release_errors_on_duplicate_entries() {
     let decoy = br#"{<<"app">>,<<"wobble_app">>}.
 {<<"build_tools">>,[<<"gleam">>]}.
 "#;
@@ -295,13 +275,15 @@ fn read_release_meta_uses_first_metadata_entry() {
     );
     let downloader = downloader(&fs, TarballHttpClient::new(vec![]), None);
 
-    let meta = futures::executor::block_on(downloader.read_release_meta(&package));
+    let error = futures::executor::block_on(downloader.read_release_meta(&package))
+        .unwrap_err()
+        .pretty_string();
 
-    assert_eq!(meta, Ok(rebar3_meta()));
+    insta::assert_snapshot!(error);
 }
 
 #[test]
-fn read_release_meta_ignores_unreadable_trailing_entry() {
+fn read_release_meta_errors_for_unreadable_trailing_entry() {
     let mut tarball = tarball(&[("metadata.config", METADATA)]);
     let end_of_archive = tarball.split_off(tarball.len() - 1024);
     tarball.extend([b'x'; 512]);
@@ -310,9 +292,8 @@ fn read_release_meta_ignores_unreadable_trailing_entry() {
     let package = cache_tarball(&fs, &tarball);
     let downloader = downloader(&fs, TarballHttpClient::new(vec![]), None);
 
-    let meta = futures::executor::block_on(downloader.read_release_meta(&package));
-
-    assert_eq!(meta, Ok(rebar3_meta()));
+    let error = futures::executor::block_on(downloader.read_release_meta(&package)).unwrap_err();
+    insta::assert_snapshot!(error.pretty_string());
 }
 
 #[test]

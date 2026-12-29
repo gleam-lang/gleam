@@ -13,7 +13,6 @@ use std::{
 
 use camino::{Utf8Path, Utf8PathBuf};
 use ecow::{EcoString, eco_format};
-use flate2::read::GzDecoder;
 use gleam_core::{
     Error, Result,
     audit::{Audit, AuditOutputFormat},
@@ -25,7 +24,7 @@ use gleam_core::{
         ShellCommandFailureReason, StandardIoAction,
     },
     hex::{self, HEXPM_PUBLIC_KEY},
-    io::{HttpClient as _, TarUnpacker, WrappedReader},
+    io::HttpClient as _,
     manifest::{Base16Checksum, Manifest, ManifestPackage, ManifestPackageSource, PackageChanges},
     paths::ProjectPaths,
     requirement::{self, Requirement},
@@ -502,7 +501,6 @@ fn hex_downloader(paths: &ProjectPaths) -> hex::Downloader {
         fs.clone(),
         fs,
         HttpClient::boxed(),
-        Untar::boxed(),
         crate::hex::read_env_readonly_api_key(),
         paths.clone(),
     )
@@ -1770,31 +1768,5 @@ impl dependency::PackageFetcher for HttpPackageFetcher {
         let package = Rc::new(package);
         self.cache_package(package_name, Rc::clone(&package));
         Ok(package)
-    }
-}
-
-#[derive(Debug)]
-pub struct Untar;
-
-impl Untar {
-    pub fn boxed() -> Box<Self> {
-        Box::new(Self)
-    }
-}
-
-impl TarUnpacker for Untar {
-    fn io_result_entries<'a>(
-        &self,
-        archive: &'a mut tar::Archive<WrappedReader>,
-    ) -> std::io::Result<tar::Entries<'a, WrappedReader>> {
-        archive.entries()
-    }
-
-    fn io_result_unpack(
-        &self,
-        path: &Utf8Path,
-        mut archive: tar::Archive<GzDecoder<tar::Entry<'_, WrappedReader>>>,
-    ) -> std::io::Result<()> {
-        archive.unpack(path)
     }
 }
