@@ -5,6 +5,13 @@
 
 # Changelog
 
+## Unreleased
+
+### Bug fixes
+
+- The output of `gleam audit` now ends with a newline.
+  ([Louis Pilfold](https://github.com/lpil))
+
 ## v1.20.0-rc3 - 2026-12-29
 
 ### Bug fixes
