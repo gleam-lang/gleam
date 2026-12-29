@@ -249,7 +249,7 @@ pub fn audit(paths: &ProjectPaths, format: AuditOutputFormat) -> Result<i32> {
     let (_, manifest) = resolve_project_packages(paths, &package_fetcher)?;
     let audit = Audit::audit_manifest(&manifest.packages, &package_fetcher)?;
 
-    print!("{}", audit.as_output(format));
+    println!("{}", audit.as_output(format));
 
     let exit_status_code = if audit.is_empty() { 0 } else { 1 };
 
