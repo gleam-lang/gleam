@@ -20,7 +20,7 @@ bytes = "1"
 # gzip (de)compression
 flate2 = "1.1"
 # RSA signature and SHA256 checksum verification
-ring = "0.17"
+ring = { version = "0.17", features = ["wasm32_unknown_unknown_js"] }
 # PEM -> DER conversion
 x509-parser = "0.18"
 # Protobuf runtime
