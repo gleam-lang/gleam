@@ -102,7 +102,7 @@ fn load_libraries(
 ) -> Result<imbl::HashMap<EcoString, ModuleInterface>> {
     tracing::info!("Reading precompiled module metadata files");
     let mut manifests = imbl::HashMap::new();
-    for lib in fs::read_dir(lib)?.filter_map(Result::ok) {
+    for lib in fs::read_directory(lib)?.filter_map(Result::ok) {
         let path = lib.path().join(paths::ARTEFACT_DIRECTORY_NAME);
         if !path.is_dir() {
             continue;

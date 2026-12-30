@@ -945,7 +945,7 @@ fn add_to_tar_symlink_rejection_test() {
     let path = std::fs::canonicalize(tmp_dir.path()).unwrap();
     let path = Utf8Path::from_path(&path).expect("Non Utf-8 Path");
     let root = path.join("package");
-    fs::mkdir(&root).expect("Create directory");
+    fs::make_directory(&root).expect("Create directory");
     let paths = ProjectPaths::new(root);
     let mut contents_tar_gz = Vec::new();
     let mut tarball = tar::Builder::new(&mut contents_tar_gz);
@@ -1505,7 +1505,7 @@ src/also-ignored.gleam";
         .chain(unexported_project_files)
     {
         if file.ends_with("/") {
-            fs::mkdir(path.join(file)).unwrap();
+            fs::make_directory(path.join(file)).unwrap();
             continue;
         }
 
@@ -1533,7 +1533,7 @@ fn find_git_repo_root_at_same_level() {
     let tmp = tempfile::tempdir().unwrap();
     let path = Utf8PathBuf::from_path_buf(tmp.path().join("my_project")).expect("Non Utf8 Path");
 
-    fs::mkdir(path.join(".git")).expect("Create directory");
+    fs::make_directory(path.join(".git")).expect("Create directory");
 
     let repository_root = fs::get_git_repository_root(path);
     assert!(
@@ -1557,10 +1557,10 @@ fn find_git_repo_root_at_lower_level() {
     let tmp = tempfile::tempdir().unwrap();
     let path = Utf8PathBuf::from_path_buf(tmp.path().join("my_project")).expect("Non Utf8 Path");
 
-    fs::mkdir(path.join(".git")).expect("Create directory");
+    fs::make_directory(path.join(".git")).expect("Create directory");
 
     let current_path = path.join("subdirectory").join("another_subdirectory");
-    fs::mkdir(&current_path).expect("Create directory");
+    fs::make_directory(&current_path).expect("Create directory");
 
     let repository_root = fs::get_git_repository_root(current_path);
     assert!(
@@ -1576,7 +1576,7 @@ fn find_missing_git_repo_root_at_lower_level() {
     let path = Utf8PathBuf::from_path_buf(tmp.path().join("my_project")).expect("Non Utf8 Path");
 
     let current_path = path.join("subdirectory").join("another_subdirectory");
-    fs::mkdir(&current_path).expect("Create directory");
+    fs::make_directory(&current_path).expect("Create directory");
 
     let repository_root = fs::get_git_repository_root(current_path);
     assert!(repository_root.is_none());

@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2022 The Gleam contributors
 
-use std::io::Cursor;
-
+use crate::fs::create_tar_archive;
 use camino::{Utf8Path, Utf8PathBuf};
 use gleam_core::io::{Content, OutputFile};
 use itertools::Itertools;
-
-use crate::fs::create_tar_archive;
+use std::{io::Cursor, path::PathBuf};
 
 #[test]
 fn is_inside_git_work_tree_ok() {
@@ -44,7 +42,7 @@ fn git_init_already_in_git() {
         .expect("Non Utf-8 Path")
         .join("subproject");
     let git = sub.join(".git");
-    crate::fs::mkdir(&sub).unwrap();
+    crate::fs::make_directory(&sub).unwrap();
     assert!(!git.exists());
     super::git_init(&sub).unwrap();
     assert!(!git.exists());
@@ -200,13 +198,13 @@ fn hardlink_dir_copies_files_and_directories() {
     let src = base.join("src");
     let dest = base.join("dest");
 
-    super::mkdir(&src).unwrap();
-    super::mkdir(&src.join("sub")).unwrap();
+    super::make_directory(&src).unwrap();
+    super::make_directory(&src.join("sub")).unwrap();
     super::write(&src.join("a.txt"), "hello").unwrap();
     super::write(&src.join("sub").join("b.txt"), "world").unwrap();
 
-    super::mkdir(&dest).unwrap();
-    super::hardlink_dir(&src, &dest).unwrap();
+    super::make_directory(&dest).unwrap();
+    super::hardlink_directory(&src, &dest).unwrap();
 
     assert_eq!(
         std::fs::read_to_string(dest.join("a.txt")).unwrap(),
@@ -225,15 +223,14 @@ fn hardlink_dir_empty_source_creates_empty_dest() {
     let src = base.join("src");
     let dest = base.join("dest");
 
-    super::mkdir(&src).unwrap();
-    super::mkdir(&dest).unwrap();
-    super::hardlink_dir(&src, &dest).unwrap();
+    super::make_directory(&src).unwrap();
+    super::make_directory(&dest).unwrap();
+    super::hardlink_directory(&src, &dest).unwrap();
 
     assert!(dest.exists());
     assert_eq!(std::fs::read_dir(&dest).unwrap().count(), 0);
 }
 
-#[cfg(unix)]
 #[test]
 fn hardlink_dir_skips_symlinks() {
     let tmp = tempfile::tempdir().unwrap();
@@ -242,15 +239,15 @@ fn hardlink_dir_skips_symlinks() {
     let dest = base.join("dest");
     let outside = base.join("outside");
 
-    super::mkdir(&src).unwrap();
-    super::mkdir(&dest).unwrap();
-    super::mkdir(&outside).unwrap();
+    super::make_directory(&src).unwrap();
+    super::make_directory(&dest).unwrap();
+    super::make_directory(&outside).unwrap();
     super::write(&src.join("real.txt"), "kept").unwrap();
     super::write(&outside.join("secret.txt"), "stolen").unwrap();
 
-    std::os::unix::fs::symlink(outside.as_std_path(), src.join("escape").as_std_path()).unwrap();
+    super::symlink(outside.as_path(), src.join("escape").as_path()).unwrap();
 
-    super::hardlink_dir(&src, &dest).unwrap();
+    super::hardlink_directory(&src, &dest).unwrap();
 
     assert!(dest.join("real.txt").exists());
     assert!(!dest.join("escape").exists());
@@ -300,4 +297,114 @@ fn write_private_sets_owner_only_permissions() {
 
     let content = std::fs::read_to_string(file_path.as_std_path()).unwrap();
     assert_eq!(content, "secret content");
+}
+
+#[test]
+fn copy_directory_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
+
+    let source = root.join("source");
+    super::make_directory(&source).unwrap();
+    let out = root.join("destination");
+
+    // root/
+    //   source/
+    //     one/one/one.txt
+    //     two/two.txt
+    //     three
+
+    super::make_directory(source.join("one")).unwrap();
+    super::make_directory(source.join("one/one")).unwrap();
+    super::make_directory(source.join("two")).unwrap();
+    super::write(&source.join("one/one/one.txt"), "111").unwrap();
+    super::write(&source.join("two/two.txt"), "22").unwrap();
+    super::write(&source.join("three"), "3").unwrap();
+
+    // Copy the directory
+    super::copy_directory(source, &out).unwrap();
+
+    // The directories were copied
+    assert!(out.join("one").is_dir());
+    assert!(out.join("one/one").is_dir());
+    assert!(out.join("two").is_dir());
+
+    // The files were copied
+    assert_eq!(super::read(out.join("one/one/one.txt")).unwrap(), "111");
+    assert_eq!(super::read(out.join("two/two.txt")).unwrap(), "22");
+    assert_eq!(super::read(out.join("three")).unwrap(), "3");
+}
+
+#[test]
+fn copy_directory_symlink_to_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
+
+    let source = root.join("source");
+    super::make_directory(&source).unwrap();
+    let out = root.join("destination");
+
+    // Symlink to a file
+    super::symlink(Utf8Path::new("../target"), &source.join("file")).unwrap();
+    super::write(&root.join("file"), "Hi!").unwrap();
+
+    // Copy the directory
+    super::copy_directory(source, &out).unwrap();
+
+    // The symlink was copied
+    assert_eq!(
+        super::read_link(&out.join("file")).unwrap(),
+        PathBuf::from("../target")
+    );
+}
+
+#[test]
+fn copy_directory_symlink_to_directory() {
+    let mut tmp = tempfile::tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
+
+    tmp.disable_cleanup(true);
+    dbg!(&root);
+
+    let source = root.join("source");
+    super::make_directory(&source).unwrap();
+    let out = root.join("destination");
+
+    // Symlink to a directory
+    super::symlink(Utf8Path::new("../target"), &source.join("file")).unwrap();
+    super::make_directory(&root.join("target")).unwrap();
+
+    // Copy the directory
+    super::copy_directory(source, &out).unwrap();
+
+    // The symlink was copied
+    assert_eq!(
+        super::read_link(&out.join("file")).unwrap(),
+        PathBuf::from("../target")
+    );
+}
+
+#[test]
+fn copy_directory_symlink_to_nowhere() {
+    let mut tmp = tempfile::tempdir().unwrap();
+    let root = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
+
+    tmp.disable_cleanup(true);
+    dbg!(&root);
+
+    let source = root.join("source");
+    super::make_directory(&source).unwrap();
+    let out = root.join("destination");
+
+    // Symlink to a directory
+    super::symlink(Utf8Path::new("../target"), &source.join("file")).unwrap();
+
+    // Copy the directory
+    super::copy_directory(source, &out).unwrap();
+
+    // The symlink was copied, even though no file exits at the destination
+    assert_eq!(
+        super::read_link(&out.join("file")).unwrap(),
+        PathBuf::from("../target")
+    );
 }

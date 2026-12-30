@@ -288,7 +288,7 @@ impl DirWalker {
                 continue;
             }
 
-            for entry in io.read_dir(&next_path)? {
+            for entry in io.read_directory(&next_path)? {
                 match entry {
                     Ok(entry) => self.walk_queue.push_back(entry.into_path()),
                     Err(error) => {
@@ -311,7 +311,7 @@ impl DirWalker {
 /// Typically we use an implementation that reads from the file system,
 /// but in tests and in other places other implementations may be used.
 pub trait FileSystemReader {
-    fn read_dir(&self, path: &Utf8Path) -> Result<ReadDir>;
+    fn read_directory(&self, path: &Utf8Path) -> Result<ReadDir>;
     fn read(&self, path: &Utf8Path) -> Result<String, Error>;
     fn read_bytes(&self, path: &Utf8Path) -> Result<Vec<u8>, Error>;
     fn reader(&self, path: &Utf8Path) -> Result<WrappedReader, Error>;
@@ -390,14 +390,14 @@ pub trait BeamCompilerIO {
 /// Typically we use an implementation that writes to the file system,
 /// but in tests and in other places other implementations may be used.
 pub trait FileSystemWriter {
-    fn mkdir(&self, path: &Utf8Path) -> Result<(), Error>;
+    fn make_directory(&self, path: &Utf8Path) -> Result<(), Error>;
     fn write(&self, path: &Utf8Path, content: &str) -> Result<(), Error>;
     fn write_bytes(&self, path: &Utf8Path, content: &[u8]) -> Result<(), Error>;
     fn delete_directory(&self, path: &Utf8Path) -> Result<(), Error>;
     fn copy(&self, from: &Utf8Path, to: &Utf8Path) -> Result<(), Error>;
-    fn copy_dir(&self, from: &Utf8Path, to: &Utf8Path) -> Result<(), Error>;
+    fn copy_directory(&self, from: &Utf8Path, to: &Utf8Path) -> Result<(), Error>;
     fn hardlink(&self, from: &Utf8Path, to: &Utf8Path) -> Result<(), Error>;
-    fn symlink_dir(&self, from: &Utf8Path, to: &Utf8Path) -> Result<(), Error>;
+    fn symlink(&self, from: &Utf8Path, to: &Utf8Path) -> Result<(), Error>;
     fn delete_file(&self, path: &Utf8Path) -> Result<(), Error>;
     fn exists(&self, path: &Utf8Path) -> bool;
 }

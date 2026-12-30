@@ -44,7 +44,6 @@ clap = { workspace = true, features = ["derive"] }
 debug-ignore.workspace = true
 ecow.workspace = true
 flate2.workspace = true
-fs_extra.workspace = true
 futures.workspace = true
 hexpm = { path = "../hexpm" }
 http-serde.workspace = true
