@@ -215,6 +215,7 @@ fn generate_variant_message(type_name: &str) -> String {
     format!("Generate `{type_name}` variant")
 }
 const EXTRACT_RECORD: &str = "Extract record";
+const APPLY_TO_EACH_CLAUSE_INDIVIDUALLY: &str = "Apply to each clause individually";
 
 macro_rules! assert_code_action {
     ($title:expr, $code:literal, $range_selector:expr $(,)?) => {
@@ -16990,5 +16991,174 @@ pub type Book {
 "#,
         find_position_of("copies_sold")
             .select_until(find_position_of("copyright_year: Int,").under_char(','))
+    );
+}
+
+#[test]
+fn apply_to_each_clause_function_call() {
+    assert_code_action!(
+        APPLY_TO_EACH_CLAUSE_INDIVIDUALLY,
+        r#"fn go(res: Result(_, _)) {
+  print(case res {
+    Ok(_) -> "Ok"
+    Error(_) -> "Error"
+  })
+}
+
+fn print(_str) {
+  todo
+}"#,
+        find_position_of("print").to_selection()
+    );
+}
+
+#[test]
+fn apply_to_each_clause_function_call_lots_of_whitespace() {
+    assert_code_action!(
+        APPLY_TO_EACH_CLAUSE_INDIVIDUALLY,
+        r#"fn go(res: Result(_, _)) {
+  print    (
+  case res
+  {
+    Ok(_) ->
+      "Ok"
+    Error(_) ->
+      "Error"
+  }   )
+}
+
+fn print(_str) {
+  todo
+}"#,
+        find_position_of("print").to_selection()
+    );
+}
+
+#[test]
+fn apply_to_each_clause_type_constructor_call() {
+    assert_code_action!(
+        APPLY_TO_EACH_CLAUSE_INDIVIDUALLY,
+        "fn go(res: Result(_, _)) {
+  Ok(case res {
+    Ok(_) -> 1
+    Error(_) -> -1
+  })
+}",
+        find_position_of("Ok").to_selection()
+    );
+}
+
+#[test]
+fn no_apply_to_each_clause_hovering_case_contents() {
+    assert_no_code_actions!(
+        APPLY_TO_EACH_CLAUSE_INDIVIDUALLY,
+        r#"fn go(res: Result(_, _)) {
+  print(case res {
+    Ok(_) -> "Ok"
+    Error(_) -> "Error"
+  })
+}
+
+fn print(_str) {
+  todo
+}"#,
+        find_position_of("Ok").to_selection()
+    );
+}
+
+#[test]
+fn no_apply_to_each_clause_without_case_expr() {
+    assert_no_code_actions!(
+        APPLY_TO_EACH_CLAUSE_INDIVIDUALLY,
+        r#"fn go(res: Result(_, _)) {
+  print("Hello, Joe!")
+}
+
+fn print(_str) {
+  todo
+}"#,
+        find_position_of("print").to_selection()
+    );
+}
+
+#[test]
+fn apply_to_each_clause_function_call_with_other_arguments() {
+    assert_code_action!(
+        APPLY_TO_EACH_CLAUSE_INDIVIDUALLY,
+        r#"fn go(res: Result(_, _)) {
+  wibble(case res {
+    Ok(a) -> [a]
+    Error(_) -> []
+  }, acc: 0)
+}
+
+fn wibble(list, acc acc) {
+  todo
+}"#,
+        find_position_of("wibble").to_selection()
+    );
+}
+
+#[test]
+fn no_apply_to_each_clause_multiple_case_exprs() {
+    assert_no_code_actions!(
+        APPLY_TO_EACH_CLAUSE_INDIVIDUALLY,
+        r#"fn go(res: Result(_, _)) {
+  wibble(
+    case res {
+      Ok(_) -> "Ok"
+      Error(_) -> "Error"
+    },
+    case Nil {
+      _ -> todo
+    }
+  )
+}
+
+fn wibble(a, b) {
+  todo
+}"#,
+        find_position_of("wibble").to_selection()
+    );
+}
+
+#[test]
+fn no_apply_to_each_clause_complex_expr_with_case() {
+    assert_no_code_actions!(
+        APPLY_TO_EACH_CLAUSE_INDIVIDUALLY,
+        r#"fn go(res: Result(_, _)) {
+  wibble(
+    "res is " <>
+    case res {
+      Ok(_) -> "Ok"
+      Error(_) -> "Error"
+    },
+  )
+}
+
+fn wibble(a) {
+  todo
+}"#,
+        find_position_of("wibble").to_selection()
+    );
+}
+
+#[test]
+fn apply_to_each_clause_nested_calls() {
+    assert_code_action!(
+        APPLY_TO_EACH_CLAUSE_INDIVIDUALLY,
+        r#"fn go(res: Result(_, _)) {
+  wibble(wibble(
+    case res {
+      Ok(_) -> "Ok"
+      Error(_) -> "Error"
+    },
+  ))
+}
+
+fn wibble(a) {
+  todo
+}"#,
+        find_position_of("wibble").nth_occurrence(2).to_selection()
     );
 }

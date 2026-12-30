@@ -1,0 +1,35 @@
+---
+source: language-server/src/tests/action.rs
+expression: "fn go(res: Result(_, _)) {\n  wibble(wibble(\n    case res {\n      Ok(_) -> \"Ok\"\n      Error(_) -> \"Error\"\n    },\n  ))\n}\n\nfn wibble(a) {\n  todo\n}"
+---
+----- BEFORE ACTION
+fn go(res: Result(_, _)) {
+  wibble(wibble(
+         ↑      
+    case res {
+      Ok(_) -> "Ok"
+      Error(_) -> "Error"
+    },
+  ))
+}
+
+fn wibble(a) {
+  todo
+}
+
+
+----- AFTER ACTION
+fn go(res: Result(_, _)) {
+  wibble(case res {
+      Ok(_) -> wibble(
+    "Ok",
+  )
+      Error(_) -> wibble(
+    "Error",
+  )
+    })
+}
+
+fn wibble(a) {
+  todo
+}

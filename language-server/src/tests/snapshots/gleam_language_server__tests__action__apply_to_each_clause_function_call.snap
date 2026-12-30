@@ -1,0 +1,29 @@
+---
+source: language-server/src/tests/action.rs
+expression: "fn go(res: Result(_, _)) {\n  print(case res {\n    Ok(_) -> \"Ok\"\n    Error(_) -> \"Error\"\n  })\n}\n\nfn print(_str) {\n  todo\n}"
+---
+----- BEFORE ACTION
+fn go(res: Result(_, _)) {
+  print(case res {
+  ↑               
+    Ok(_) -> "Ok"
+    Error(_) -> "Error"
+  })
+}
+
+fn print(_str) {
+  todo
+}
+
+
+----- AFTER ACTION
+fn go(res: Result(_, _)) {
+  case res {
+    Ok(_) -> print("Ok")
+    Error(_) -> print("Error")
+  }
+}
+
+fn print(_str) {
+  todo
+}
