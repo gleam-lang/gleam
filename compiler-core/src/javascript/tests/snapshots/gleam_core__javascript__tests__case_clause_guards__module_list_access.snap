@@ -18,8 +18,10 @@ expression: "\n          import hero\n          pub fn main() {\n            let
 import * as $hero from "../../package/hero.mjs";
 import { List$Empty$const as $List$Empty$const, prepend as listPrepend, isEqual } from "../gleam.mjs";
 
+let main$let$names;
+
 export function main() {
-  let names = listPrepend(
+  let names = main$let$names ??= listPrepend(
     "Tony Stark",
     listPrepend("Bruce Wayne", $List$Empty$const),
   );

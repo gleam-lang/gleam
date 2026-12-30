@@ -1,0 +1,17 @@
+---
+source: compiler-core/src/javascript/tests/hoisted_constants.rs
+expression: "\n   pub fn main() {\n     [1, 2, 3]\n   }\n   "
+---
+----- SOURCE CODE
+
+   pub fn main() {
+     [1, 2, 3]
+   }
+   
+
+----- COMPILED JAVASCRIPT
+import { List$Empty$const as $List$Empty$const, prepend as listPrepend } from "../gleam.mjs";
+
+export function main() {
+  return listPrepend(1, listPrepend(2, listPrepend(3, $List$Empty$const)));
+}

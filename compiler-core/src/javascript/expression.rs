@@ -439,6 +439,11 @@ pub(crate) struct Generator<'module, 'ast, 'doc> {
     /// in the same block!
     pub let_assert_always_panics: bool,
 
+    /// Names of constants hoisted out of this function to lazily-initialised
+    /// module-level `let` bindings, in the order they were hoisted. Emitted
+    /// as declarations at the top of the module
+    pub(crate) hoisted_constants: Vec<EcoString>,
+
     pub source_map_builder: Option<Rc<RefCell<DebugIgnore<sourcemap::SourceMapBuilder>>>>,
 }
 
@@ -481,6 +486,7 @@ impl<'module, 'a, 'doc> Generator<'module, 'a, 'doc> {
             scope_position: Position::Tail,
             statement_level: Vec::new(),
             let_assert_always_panics: false,
+            hoisted_constants: Vec::new(),
             source_map_builder,
         }
     }
@@ -1356,6 +1362,81 @@ impl<'module, 'a, 'doc> Generator<'module, 'a, 'doc> {
         }
     }
 
+    fn hoisted_constant_name(&self, local_name: &EcoString) -> EcoString {
+        let base = eco_format!("{}$let${local_name}", self.function_name);
+        let mut name = base.clone();
+        let mut suffix: usize = 0;
+        while self.hoisted_constants.contains(&name) {
+            suffix += 1;
+            name = eco_format!("{base}${suffix}");
+        }
+        name
+    }
+
+    fn is_hoistable_constant(expression: &TypedExpr) -> bool {
+        let is_trivial = matches!(
+            expression,
+            TypedExpr::Int { .. }
+                | TypedExpr::Float { .. }
+                | TypedExpr::String { .. }
+                | TypedExpr::Var { .. }
+        ) || matches!(
+            expression,
+            TypedExpr::List { elements, .. } if elements.is_empty()
+        );
+        !is_trivial && Self::is_constant(expression)
+    }
+
+    /// Like `TypedExpr::is_literal`, but also looks at a list's tail and at
+    /// the options (such as `size`) of bit array segments, which `is_literal`
+    /// ignores.
+    fn is_constant(expression: &TypedExpr) -> bool {
+        match expression {
+            TypedExpr::List { elements, tail, .. } => {
+                elements.iter().all(Self::is_constant)
+                    && tail.as_deref().is_none_or(Self::is_constant)
+            }
+
+            TypedExpr::Tuple { elements, .. } => elements.iter().all(Self::is_constant),
+
+            TypedExpr::BitArray { segments, .. } => segments.iter().all(|segment| {
+                Self::is_constant(&segment.value)
+                    && segment
+                        .options
+                        .iter()
+                        .all(|option| option.value().is_none_or(Self::is_constant))
+            }),
+
+            TypedExpr::Call { fun, arguments, .. } => {
+                fun.is_record_literal()
+                    && arguments
+                        .iter()
+                        .all(|argument| Self::is_constant(&argument.value))
+            }
+
+            TypedExpr::Int { .. }
+            | TypedExpr::Float { .. }
+            | TypedExpr::String { .. }
+            | TypedExpr::Block { .. }
+            | TypedExpr::Pipeline { .. }
+            | TypedExpr::Var { .. }
+            | TypedExpr::Fn { .. }
+            | TypedExpr::BinOp { .. }
+            | TypedExpr::Case { .. }
+            | TypedExpr::RecordAccess { .. }
+            | TypedExpr::PositionalAccess { .. }
+            | TypedExpr::ModuleSelect { .. }
+            | TypedExpr::TupleIndex { .. }
+            | TypedExpr::Todo { .. }
+            | TypedExpr::Panic { .. }
+            | TypedExpr::Echo { .. }
+            | TypedExpr::RecordUpdate { .. }
+            | TypedExpr::NegateBool { .. }
+            | TypedExpr::NegateInt { .. }
+            | TypedExpr::Invalid { .. } => expression.is_literal(),
+        }
+    }
+
     fn simple_variable_assignment(
         &mut self,
         arena: &'doc DocumentArena<'a, 'doc>,
@@ -1368,6 +1449,13 @@ impl<'module, 'a, 'doc> Generator<'module, 'a, 'doc> {
             this.wrap_expression(arena, value)
         });
         let js_name = self.next_local_var(name);
+        let subject = if Self::is_hoistable_constant(value) {
+            let hoisted_name = self.hoisted_constant_name(&js_name);
+            self.hoisted_constants.push(hoisted_name.clone());
+            docvec![arena, hoisted_name, " ??= ", subject]
+        } else {
+            subject
+        };
         let assignment = docvec![
             arena,
             self.source_map_tracker(arena, location.start),

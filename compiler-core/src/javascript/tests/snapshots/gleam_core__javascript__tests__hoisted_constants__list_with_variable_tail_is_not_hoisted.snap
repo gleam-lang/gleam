@@ -1,0 +1,19 @@
+---
+source: compiler-core/src/javascript/tests/hoisted_constants.rs
+expression: "\npub fn go(rest) {\n  let xs = [1, ..rest]\n  xs\n}\n"
+---
+----- SOURCE CODE
+
+pub fn go(rest) {
+  let xs = [1, ..rest]
+  xs
+}
+
+
+----- COMPILED JAVASCRIPT
+import { prepend as listPrepend } from "../gleam.mjs";
+
+export function go(rest) {
+  let xs = listPrepend(1, rest);
+  return xs;
+}

@@ -38,9 +38,11 @@ export const Person$Person$1 = (value) => value.name;
 export const Person$Person$age = (value) => value.age;
 export const Person$Person$2 = (value) => value.age;
 
+let main$let$raiden;
+
 export function main() {
   let given_name = "jack";
-  let raiden = new Person("raiden", "jack", 31);
+  let raiden = main$let$raiden ??= new Person("raiden", "jack", 31);
   let name = given_name;
   if (name === raiden.name) {
     return "It's jack";

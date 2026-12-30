@@ -26,6 +26,7 @@ mod externals;
 mod function_capture;
 mod functions;
 mod generics;
+mod hoisted_constants;
 mod lists;
 mod modules;
 mod numbers;
