@@ -1,0 +1,23 @@
+---
+source: language-server/src/tests/rename.rs
+expression: "\nimport other.{type T}\n\npub fn id(x: T) -> T {\n  x\n}\n"
+---
+----- BEFORE RENAME
+-- app.gleam
+
+import other.{type T}
+
+pub fn id(x: T) -> T {
+             ↑        
+  x
+}
+
+
+----- AFTER RENAME
+-- app.gleam
+
+import other.{type T as Renamed}
+
+pub fn id(x: Renamed) -> Renamed {
+  x
+}

@@ -455,7 +455,7 @@ impl Environment<'_> {
         let location = info.origin;
         match self.module_type_aliases.insert(type_name, info) {
             None => Ok(()),
-            Some(prelude_type) if is_prelude_module(&prelude_type.module) => Ok(()),
+            Some(prelude_type) if is_prelude_module(&prelude_type.identity.module) => Ok(()),
             Some(previous) => Err(Error::DuplicateTypeName {
                 name,
                 location,

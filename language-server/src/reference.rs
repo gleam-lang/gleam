@@ -16,7 +16,8 @@ use gleam_core::{
     build::{Located, UnqualifiedImport},
     reference::{LabelKey, LabelOwner},
     type_::{
-        ModuleInterface, ModuleValueConstructor, Type, ValueConstructor, ValueConstructorVariant,
+        ModuleInterface, ModuleValueConstructor, References, Type, ValueConstructor,
+        ValueConstructorVariant,
         error::{Named, VariableOrigin},
     },
 };
@@ -88,6 +89,7 @@ pub enum Referenced {
 }
 
 pub fn reference_for_ast_node(
+    references: &References,
     found: Located<'_>,
     current_module: &EcoString,
 ) -> Option<Referenced> {
@@ -315,20 +317,19 @@ pub fn reference_for_ast_node(
             origin: None,
             name: name.clone(),
         }),
-        Located::Annotation { ast, type_ } => match ast {
-            ast::TypeAst::Constructor(constructor)
-                if let Some((module, name)) = type_.named_type_name() =>
-            {
+        Located::Annotation { ast, .. } => match ast {
+            ast::TypeAst::Constructor(constructor) => {
                 let target_kind = if constructor.name.is_qualified() {
                     RenameTarget::Qualified
                 } else {
                     RenameTarget::Unqualified
                 };
                 let location = constructor.name.name_location()?;
+                let (module, name) = type_identity_at(references, location)?;
 
                 Some(Referenced::ModuleType {
-                    module,
-                    name,
+                    module: module.clone(),
+                    name: name.clone(),
                     location,
                     name_start: location.start,
                     target_kind,
@@ -340,10 +341,7 @@ pub fn reference_for_ast_node(
                 name: variable.name.clone(),
             }),
 
-            ast::TypeAst::Constructor(_)
-            | ast::TypeAst::Fn(_)
-            | ast::TypeAst::Tuple(_)
-            | ast::TypeAst::Hole(_) => None,
+            ast::TypeAst::Fn(_) | ast::TypeAst::Tuple(_) | ast::TypeAst::Hole(_) => None,
         },
         Located::TypeVariable { name, location } => {
             Some(Referenced::TypeVariable { location, name })
@@ -1269,4 +1267,19 @@ impl<'ast> Visit<'ast> for FindTypeVariableReferences<'_> {
             self.references.push(*location);
         }
     }
+}
+
+fn type_identity_at(
+    references: &References,
+    location: SrcSpan,
+) -> Option<(&EcoString, &EcoString)> {
+    references
+        .type_references
+        .iter()
+        .find_map(|((module, name), occurences)| {
+            occurences
+                .iter()
+                .any(|reference| reference.location == location)
+                .then_some((module, name))
+        })
 }

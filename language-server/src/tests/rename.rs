@@ -1338,6 +1338,52 @@ pub type Type {
 }
 
 #[test]
+fn rename_imported_type_from_dependency() {
+    assert_rename!(
+        TestProject::for_source(
+            "
+import other.{type T}
+
+pub fn id(x: T) -> T {
+  x
+}
+"
+        )
+        .add_hex_module(
+            "other",
+            "
+pub type T = Int
+"
+        ),
+        "Renamed",
+        find_position_of("T")
+    );
+}
+
+#[test]
+fn rename_imported_type_from_function_signature() {
+    assert_rename!(
+        TestProject::for_source(
+            "
+import other.{type T}
+
+pub fn id(x: T) -> T {
+  x
+}
+"
+        )
+        .add_hex_module(
+            "other",
+            "
+pub type T = Int
+"
+        ),
+        "Renamed",
+        find_position_of("T) ->")
+    );
+}
+
+#[test]
 fn rename_imported_unqualified_custom_type_variant_pattern() {
     assert_rename!(
         (
