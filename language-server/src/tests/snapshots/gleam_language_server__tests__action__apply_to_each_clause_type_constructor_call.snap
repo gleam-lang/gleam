@@ -1,0 +1,21 @@
+---
+source: language-server/src/tests/action.rs
+expression: "fn go(res: Result(_, _)) {\n  Ok(case res {\n    Ok(_) -> 1\n    Error(_) -> -1\n  })\n}"
+---
+----- BEFORE ACTION
+fn go(res: Result(_, _)) {
+  Ok(case res {
+  ↑            
+    Ok(_) -> 1
+    Error(_) -> -1
+  })
+}
+
+
+----- AFTER ACTION
+fn go(res: Result(_, _)) {
+  case res {
+    Ok(_) -> Ok(1)
+    Error(_) -> Ok(-1)
+  }
+}

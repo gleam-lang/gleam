@@ -13956,3 +13956,182 @@ fn find_shared_prefix<'a>(
         Some(shared_prefix)
     }
 }
+
+/// Takes a function call with a `case` as one of its argument and applies the
+/// function to each clause instead of the entire `case` expression.
+pub struct ApplyFunctionToEachClause<'a> {
+    module: &'a Module,
+    params: &'a CodeActionParams,
+    edits: TextEdits<'a>,
+    expr: Option<CallWithCaseArgument>,
+}
+
+struct CallWithCaseArgument {
+    /// ```gleam
+    /// wibble(case wob { }, 0)
+    /// ^^^^^^^ here
+    /// ```
+    call_before_case_location: SrcSpan,
+    /// ```gleam
+    /// wibble(case wob { }, 0)
+    ///                    ^^^^ here
+    /// ```
+    call_after_case_location: SrcSpan,
+    clause_expr_locations: Vec<SrcSpan>,
+}
+
+impl<'a> ApplyFunctionToEachClause<'a> {
+    pub fn new(
+        module: &'a Module,
+        line_numbers: &'a LineNumbers,
+        params: &'a CodeActionParams,
+    ) -> Self {
+        Self {
+            module,
+            params,
+            edits: TextEdits::new(line_numbers),
+            expr: None,
+        }
+    }
+
+    pub fn code_action(mut self) -> Vec<CodeAction> {
+        self.visit_typed_module(&self.module.ast);
+
+        let Some(CallWithCaseArgument {
+            call_before_case_location,
+            call_after_case_location,
+            clause_expr_locations,
+        }) = self.expr
+        else {
+            return vec![];
+        };
+
+        let call_before_case = code_at(self.module, call_before_case_location);
+        let call_after_case = code_at(self.module, call_after_case_location);
+
+        self.edits.delete(call_before_case_location);
+        self.edits.delete(call_after_case_location);
+
+        for clause_expr_location in clause_expr_locations {
+            self.edits
+                .insert(clause_expr_location.start, call_before_case.into());
+            self.edits
+                .insert(clause_expr_location.end, call_after_case.into());
+        }
+
+        let mut action = Vec::with_capacity(1);
+        CodeActionBuilder::new("Apply to each clause individually")
+            .kind(CodeActionKind::RefactorRewrite)
+            .changes(self.params.text_document.uri.clone(), self.edits.edits)
+            .preferred(false)
+            .push_to(&mut action);
+        action
+    }
+}
+
+impl<'ast> ast::visit::Visit<'ast> for ApplyFunctionToEachClause<'ast> {
+    fn visit_typed_expr_call(
+        &mut self,
+        call_location: &'ast SrcSpan,
+        type_: &'ast Arc<Type>,
+        fun: &'ast TypedExpr,
+        arguments: &'ast [TypedCallArg],
+        open_parenthesis: &'ast Option<u32>,
+    ) {
+        // ```gleam
+        // wibble.wobble(todo)
+        // ^^^^^^^^^^^^^^ here
+        // ```
+        let name_location = {
+            let Some(open_parenthesis) = open_parenthesis else {
+                ast::visit::visit_typed_expr_call(
+                    self,
+                    call_location,
+                    type_,
+                    fun,
+                    arguments,
+                    open_parenthesis,
+                );
+                return;
+            };
+
+            SrcSpan {
+                start: call_location.start,
+                end: *open_parenthesis + 1,
+            }
+        };
+
+        if !within(
+            self.params.range,
+            self.edits.src_span_to_lsp_range(name_location),
+        ) {
+            ast::visit::visit_typed_expr_call(
+                self,
+                call_location,
+                type_,
+                fun,
+                arguments,
+                open_parenthesis,
+            );
+            return;
+        }
+
+        let mut case_arguments = None;
+
+        for argument in arguments {
+            let CallArg {
+                value: TypedExpr::Case { clauses, .. },
+                location: case_location,
+                ..
+            } = argument
+            else {
+                continue;
+            };
+
+            // This code action can only be offered when exactly one of the
+            // arguments is a case expr.
+            if case_arguments.is_some() {
+                ast::visit::visit_typed_expr_call(
+                    self,
+                    call_location,
+                    type_,
+                    fun,
+                    arguments,
+                    open_parenthesis,
+                );
+                return;
+            }
+
+            case_arguments = Some((clauses, case_location));
+        }
+
+        let Some((case_clauses, case_location)) = case_arguments else {
+            ast::visit::visit_typed_expr_call(
+                self,
+                call_location,
+                type_,
+                fun,
+                arguments,
+                open_parenthesis,
+            );
+            return;
+        };
+
+        let clause_expr_locations: Vec<SrcSpan> = case_clauses
+            .iter()
+            .map(|clause| clause.then.location())
+            .collect();
+
+        self.expr = Some(CallWithCaseArgument {
+            call_before_case_location: SrcSpan {
+                start: call_location.start,
+                end: case_location.start,
+            },
+            call_after_case_location: SrcSpan {
+                start: case_location.end,
+                end: call_location.end,
+            },
+            clause_expr_locations,
+        })
+    }
+}

@@ -40,9 +40,10 @@ use std::{
 
 use crate::{
     code_action::{
-        ConvertIntToDifferentBase, DiscardUnusedVariable, RemoveRedundantListPrepend,
-        RemoveRedundantRecordUpdate, ReplaceUnderscoreWithType, code_action_fix_deprecated_pipe,
-        code_action_undiscard_value, extract_record, type_errors_for_module,
+        ApplyFunctionToEachClause, ConvertIntToDifferentBase, DiscardUnusedVariable,
+        RemoveRedundantListPrepend, RemoveRedundantRecordUpdate, ReplaceUnderscoreWithType,
+        code_action_fix_deprecated_pipe, code_action_undiscard_value, extract_record,
+        type_errors_for_module,
     },
     reference::{
         find_echo_references, find_echo_references_in_module, find_module_references_in_module,
@@ -578,6 +579,7 @@ where
             );
             actions.extend(ConvertIntToDifferentBase::new(module, &lines, &params).code_actions());
             extract_record(module, &lines, &params, &mut actions);
+            actions.extend(ApplyFunctionToEachClause::new(module, &lines, &params).code_action());
 
             actions.sort_by_key(|one| {
                 let preferred_key = if one.is_preferred == Some(true) { 0 } else { 1 };
