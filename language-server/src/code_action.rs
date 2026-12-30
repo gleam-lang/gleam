@@ -9678,7 +9678,6 @@ impl<'a> RemoveUnusedImports<'a> {
                     });
                     let previous_is_unused = previous_value.is_some_and(|previous| {
                         unused_imports
-                            .as_slice()
                             .binary_search_by_key(previous, |import| import.location())
                             .is_ok()
                     });
@@ -10748,15 +10747,14 @@ pub struct AddOmittedLabels<'a> {
     module: &'a Module,
     params: &'a CodeActionParams,
     edits: TextEdits<'a>,
-    arguments_and_omitted_labels: Option<Vec<CallArgumentWithOmittedLabel>>,
+    arguments_and_omitted_labels: Option<Vec<CallArgumentWithOmittedLabel<'a>>>,
 }
 
-struct CallArgumentWithOmittedLabel {
+struct CallArgumentWithOmittedLabel<'a> {
     location: SrcSpan,
 
-    /// If the argument has a label this will be the label we can use for it.
-    ///
-    omitted_label: Option<EcoString>,
+    /// The argument's label that we can use for it.
+    omitted_label: &'a EcoString,
 
     /// If the argument is a variable that has the same name as the omitted label
     /// and could use the shorthand syntax.
@@ -10785,10 +10783,12 @@ impl<'a> AddOmittedLabels<'a> {
             return vec![];
         };
 
+        if call_arguments.is_empty() {
+            return vec![];
+        }
+
         for call_argument in call_arguments {
-            let Some(label) = call_argument.omitted_label else {
-                continue;
-            };
+            let label = call_argument.omitted_label;
             if call_argument.can_use_shorthand_syntax {
                 self.edits.insert(call_argument.location.end, ":".into());
             } else {
@@ -10862,14 +10862,13 @@ impl<'ast> ast::visit::Visit<'ast> for AddOmittedLabels<'ast> {
                 continue;
             }
 
-            let label = argument_index_to_label
-                .get(&(index as u32))
-                .cloned()
-                .cloned();
+            let Some(label) = argument_index_to_label.get(&(index as u32)) else {
+                continue;
+            };
 
-            let can_use_shorthand_syntax = match (&label, &argument.value) {
-                (Some(label), TypedExpr::Var { name, .. }) => name == label,
-                (Some(_) | None, _) => false,
+            let can_use_shorthand_syntax = match &argument.value {
+                TypedExpr::Var { name, .. } => name == *label,
+                _ => false,
             };
 
             omitted_labels.push(CallArgumentWithOmittedLabel {

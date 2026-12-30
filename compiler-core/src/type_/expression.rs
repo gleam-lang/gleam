@@ -7,14 +7,14 @@ use crate::{
     analyse::{infer_bit_array_option, name::check_argument_names},
     ast::{
         Arg, Assert, Assignment, AssignmentKind, BinOp, BitArrayOption, BitArraySegment,
-        CAPTURE_VARIABLE, CallArg, Clause, Constant, FunctionLiteralKind, HasLocation,
-        ImplicitCallArgOrigin, InvalidExpression, Layer, RECORD_UPDATE_VARIABLE,
-        RecordBeingUpdated, Statement, TodoKind, TypeAst, TypedArg, TypedAssert, TypedAssignment,
-        TypedClause, TypedClauseGuard, TypedConstant, TypedExpr, TypedMultiPattern, TypedStatement,
-        USE_ASSIGNMENT_VARIABLE, UntypedArg, UntypedAssert, UntypedAssignment, UntypedClause,
-        UntypedClauseGuard, UntypedConstant, UntypedExpr, UntypedExprBitArraySegment,
-        UntypedMultiPattern, UntypedStatement, UntypedUse, UntypedUseAssignment, Use,
-        UseAssignment,
+        CAPTURE_FUNCTION_VARIABLE, CAPTURE_PARAMETER_VARIABLE, CallArg, Clause, Constant,
+        FunctionLiteralKind, HasLocation, ImplicitCallArgOrigin, InvalidExpression, Layer,
+        RECORD_UPDATE_VARIABLE, RecordBeingUpdated, Statement, TodoKind, TypeAst, TypedArg,
+        TypedAssert, TypedAssignment, TypedClause, TypedClauseGuard, TypedConstant, TypedExpr,
+        TypedMultiPattern, TypedStatement, USE_ASSIGNMENT_VARIABLE, UntypedArg, UntypedAssert,
+        UntypedAssignment, UntypedClause, UntypedClauseGuard, UntypedConstant, UntypedExpr,
+        UntypedExprBitArraySegment, UntypedMultiPattern, UntypedStatement, UntypedUse,
+        UntypedUseAssignment, Use, UseAssignment,
     },
     build::Target,
     exhaustiveness::{self, CompileCaseResult, CompiledCase, Reachability},
@@ -1139,8 +1139,8 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
                         .expect("capture hole not found")
                         .location;
 
-                    let tmp_value_name: EcoString = "tmp".into();
-                    let capture_value_name: EcoString = CAPTURE_VARIABLE.into();
+                    let tmp_value_name: EcoString = CAPTURE_FUNCTION_VARIABLE.into();
+                    let capture_value_name: EcoString = CAPTURE_PARAMETER_VARIABLE.into();
 
                     let tmp = Pattern::Variable {
                         location: *call_location,
@@ -4332,7 +4332,7 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
                             });
                         }
 
-                        let syntax = if name == CAPTURE_VARIABLE {
+                        let syntax = if name == CAPTURE_PARAMETER_VARIABLE {
                             VariableSyntax::Generated
                         } else {
                             VariableSyntax::Variable(name.clone())

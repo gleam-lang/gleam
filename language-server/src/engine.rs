@@ -84,7 +84,7 @@ use super::{
     signature_help, src_span_to_lsp_range,
 };
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Response<T> {
     pub result: Result<T, Error>,
     pub warnings: Vec<Warning>,

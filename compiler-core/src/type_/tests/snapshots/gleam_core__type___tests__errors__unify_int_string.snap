@@ -1,0 +1,26 @@
+---
+source: compiler-core/src/type_/tests/errors.rs
+expression: "\npub fn hello_world() {\n  let x: Int = \"Eh?\"\n  x\n}\n"
+---
+----- SOURCE CODE
+
+pub fn hello_world() {
+  let x: Int = "Eh?"
+  x
+}
+
+
+----- ERROR
+error: Type mismatch
+  ┌─ /src/one/two.gleam:3:16
+  │
+3 │   let x: Int = "Eh?"
+  │                ^^^^^
+
+Expected type:
+
+    Int
+
+Found type:
+
+    String

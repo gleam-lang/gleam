@@ -26,9 +26,9 @@ main() ->
         end
     end,
     F = begin
-        Tmp = Func(),
-        fun(_capture) ->
-            Tmp(_capture)
+        _captured = Func(),
+        fun(_argument) ->
+            _captured(_argument)
         end
     end,
     F(0).

@@ -75,7 +75,7 @@ pub mod fs;
 mod hex;
 mod http;
 mod lsp;
-mod new;
+pub mod new;
 mod owner;
 mod panic;
 mod publish;
@@ -555,7 +555,6 @@ impl Command {
                     run::Which::Src,
                     no_print_progress,
                 )
-                .map(|()| 0)
             }
 
             Self::Test {
@@ -573,7 +572,6 @@ impl Command {
                     run::Which::Test,
                     false,
                 )
-                .map(|()| 0)
             }
 
             Self::Dev {
@@ -592,7 +590,6 @@ impl Command {
                     run::Which::Dev,
                     no_print_progress,
                 )
-                .map(|()| 0)
             }
 
             Self::CompilePackage(opts) => compile_package::command(opts).map(|()| 0),

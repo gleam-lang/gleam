@@ -1,0 +1,10 @@
+---
+source: test-commands/src/tests.rs
+expression: "&error.pretty_string()"
+---
+error: Cannot publish with default main function
+
+Packages with the default main function cannot be published
+
+Remove or modify the main function that contains only:
+    `io.println("Hello from publishing_default_main!")`

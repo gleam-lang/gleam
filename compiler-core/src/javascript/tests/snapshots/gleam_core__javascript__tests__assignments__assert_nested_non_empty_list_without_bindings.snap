@@ -1,0 +1,42 @@
+---
+source: compiler-core/src/javascript/tests/assignments.rs
+expression: "\npub fn go(x) {\n  let assert Ok([_, ..]) = x\n}\n"
+---
+----- SOURCE CODE
+
+pub fn go(x) {
+  let assert Ok([_, ..]) = x
+}
+
+
+----- COMPILED JAVASCRIPT
+import { Ok, Empty as $Empty, makeError } from "../gleam.mjs";
+
+const FILEPATH = "src/module.gleam";
+
+export function go(x) {
+  if (x instanceof Ok) {
+    if (x[0] instanceof $Empty) {
+      throw makeError(
+        "let_assert",
+        FILEPATH,
+        "my/mod",
+        3,
+        "go",
+        "Pattern match failed, no pattern matched the value.",
+        { value: x, start: 18, end: 44, pattern_start: 29, pattern_end: 40 }
+      )
+    }
+  } else {
+    throw makeError(
+      "let_assert",
+      FILEPATH,
+      "my/mod",
+      3,
+      "go",
+      "Pattern match failed, no pattern matched the value.",
+      { value: x, start: 18, end: 44, pattern_start: 29, pattern_end: 40 }
+    )
+  }
+  return x;
+}

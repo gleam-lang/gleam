@@ -12,7 +12,7 @@ use crate::version::{Identifier, Version};
 
 type PubgrubRange = pubgrub::Range<Version>;
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug)]
 pub enum Error {
     /// Needed more tokens for parsing, but none are available.
     UnexpectedEnd,

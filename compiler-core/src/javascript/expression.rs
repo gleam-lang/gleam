@@ -338,7 +338,7 @@ impl Scope {
             BLOCK_VARIABLE => self.block,
             USE_ASSIGNMENT_VARIABLE => self.use_assignment,
             RECORD_UPDATE_VARIABLE => self.record_update,
-            CAPTURE_VARIABLE => self.capture,
+            CAPTURE_PARAMETER_VARIABLE => self.capture,
             ASSERT_SUBJECT_VARIABLE => self.assert_subject,
             ASSERT_FAIL_VARIABLE => self.assert_fail,
             _ => self.user_variables.get(name).copied(),
@@ -353,7 +353,7 @@ impl Scope {
             BLOCK_VARIABLE => self.block = Some(value),
             USE_ASSIGNMENT_VARIABLE => self.use_assignment = Some(value),
             RECORD_UPDATE_VARIABLE => self.record_update = Some(value),
-            CAPTURE_VARIABLE => self.capture = Some(value),
+            CAPTURE_PARAMETER_VARIABLE => self.capture = Some(value),
             ASSERT_SUBJECT_VARIABLE => self.assert_subject = Some(value),
             ASSERT_FAIL_VARIABLE => self.assert_fail = Some(value),
             _ => {

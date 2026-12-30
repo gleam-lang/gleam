@@ -338,10 +338,10 @@ fn conflict_with_existing_files() {
             },
             "1.0.0-gleam",
         )
-        .err(),
-        Some(Error::OutputFilesAlreadyExist {
+        .unwrap_err(),
+        Error::OutputFilesAlreadyExist {
             file_names: vec![path.join("README.md")]
-        })
+        }
     );
 }
 

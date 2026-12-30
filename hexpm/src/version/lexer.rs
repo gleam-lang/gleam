@@ -107,7 +107,7 @@ impl std::fmt::Display for Token<'_> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug)]
 pub enum Error {
     UnexpectedCharacter(char),
 }

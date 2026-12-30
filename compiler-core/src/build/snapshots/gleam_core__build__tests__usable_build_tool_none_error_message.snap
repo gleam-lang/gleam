@@ -1,0 +1,11 @@
+---
+source: compiler-core/src/build/tests.rs
+expression: "usable_build_tools(&ManifestPackage::default()).unwrap_err().pretty_string()"
+---
+error: Unsupported build tool
+
+The package `` cannot be built as it does not use a build tool supported by
+Gleam.
+
+If you would like us to support this package please let us know by opening
+an issue in our tracker: https://github.com/gleam-lang/gleam/issues

@@ -26,9 +26,9 @@ main() ->
         end}
     end,
     F = begin
-        Tmp = erlang:element(2, Func()),
-        fun(_capture) ->
-            Tmp(1, _capture, 2)
+        _captured = erlang:element(2, Func()),
+        fun(_argument) ->
+            _captured(1, _argument, 2)
         end
     end,
     F(0).

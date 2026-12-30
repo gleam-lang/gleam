@@ -30,6 +30,7 @@ mod echo;
 mod errors;
 mod exhaustiveness;
 mod externals;
+mod function_capture;
 mod functions;
 mod guards;
 mod imports;
@@ -683,7 +684,6 @@ fn field_map_reorder_test() {
         arity: u32,
         fields: HashMap<EcoString, u32>,
         arguments: Vec<CallArg<UntypedExpr>>,
-        expected_result: Result<(), crate::type_::Error>,
         expected_arguments: Vec<CallArg<UntypedExpr>>,
     }
 
@@ -695,10 +695,10 @@ fn field_map_reorder_test() {
                 fields: self.fields,
             };
             let location = SrcSpan { start: 0, end: 0 };
-            assert_eq!(
-                self.expected_result,
-                fm.reorder(&mut arguments, location, IncorrectArityContext::Function)
-            );
+
+            fm.reorder(&mut arguments, location, IncorrectArityContext::Function)
+                .unwrap();
+
             assert_eq!(self.expected_arguments, arguments);
         }
     }
@@ -707,7 +707,6 @@ fn field_map_reorder_test() {
         arity: 0,
         fields: HashMap::new(),
         arguments: vec![],
-        expected_result: Ok(()),
         expected_arguments: vec![],
     }
     .test();
@@ -735,7 +734,6 @@ fn field_map_reorder_test() {
                 value: int("3"),
             },
         ],
-        expected_result: Ok(()),
         expected_arguments: vec![
             CallArg {
                 implicit: None,
@@ -782,7 +780,6 @@ fn field_map_reorder_test() {
                 value: int("3"),
             },
         ],
-        expected_result: Ok(()),
         expected_arguments: vec![
             CallArg {
                 implicit: None,

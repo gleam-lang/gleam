@@ -73,7 +73,7 @@ pretty_assertions = "1"
 insta = { version = "1", features = ["glob"] }
 # A transitive dependency needed to compile into wasm32-unknown-unknown
 # See https://docs.rs/getrandom/latest/getrandom/index.html#webassembly-support
-getrandom = { version = "0.2", features = ["js"] }
+getrandom = { version = "0.4", features = ["wasm_js"] }
 # Non-empty vectors
 vec1 = "1"
 # Pubgrub dependency resolution algorithm
@@ -95,3 +95,5 @@ src-span = { path = "./src-span" }
 tempfile = "3"
 # HTTP client
 reqwest = { version = "^0.13", default-features = false, features = ["rustls"] }
+# Further file system functions (i.e. copy directory)
+fs_extra = "1"

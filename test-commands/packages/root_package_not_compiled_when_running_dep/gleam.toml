@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2024 The Gleam contributors
+
+name = "root_package_not_compiled_when_running_dep"
+version = "1.0.0"
+
+[dependencies]
+hello_joe = ">= 1.0.0 and < 2.0.0"
+
+[dev_dependencies]

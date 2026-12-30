@@ -24,7 +24,7 @@ use vec1::Vec1;
 
 /// Errors and warnings discovered when compiling a module.
 ///
-#[derive(Debug, Eq, PartialEq, Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Problems {
     errors: Vec<Error>,
     warnings: Vec<Warning>,

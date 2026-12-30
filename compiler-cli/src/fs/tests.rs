@@ -15,7 +15,7 @@ fn is_inside_git_work_tree_ok() {
     let path = Utf8Path::from_path(tmp_dir.path()).expect("Non Utf-8 Path");
 
     assert!(!super::is_inside_git_work_tree(path).unwrap());
-    assert_eq!(super::git_init(path), Ok(()));
+    super::git_init(path).unwrap();
     assert!(super::is_inside_git_work_tree(path).unwrap())
 }
 
@@ -26,7 +26,7 @@ fn git_init_success() {
     let git = path.join(".git");
 
     assert!(!git.exists());
-    assert_eq!(super::git_init(path), Ok(()));
+    super::git_init(path).unwrap();
     assert!(git.exists());
 }
 
@@ -37,10 +37,7 @@ fn git_init_already_in_git() {
         .expect("Non Utf-8 Path")
         .join(".git");
     assert!(!git.exists());
-    assert_eq!(
-        super::git_init(Utf8Path::from_path(tmp_dir.path()).expect("Non Utf-8 Path")),
-        Ok(())
-    );
+    super::git_init(Utf8Path::from_path(tmp_dir.path()).expect("Non Utf-8 Path")).unwrap();
     assert!(git.exists());
 
     let sub = Utf8Path::from_path(tmp_dir.path())
@@ -49,7 +46,7 @@ fn git_init_already_in_git() {
     let git = sub.join(".git");
     crate::fs::mkdir(&sub).unwrap();
     assert!(!git.exists());
-    assert_eq!(super::git_init(&sub), Ok(()));
+    super::git_init(&sub).unwrap();
     assert!(!git.exists());
 }
 

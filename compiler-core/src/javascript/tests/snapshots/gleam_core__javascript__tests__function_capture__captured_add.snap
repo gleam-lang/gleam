@@ -18,7 +18,7 @@ export function add(x, y) {
 }
 
 export function main() {
-  let add_one = (_capture) => { return add(_capture, 1); };
+  let add_one = (_argument) => { return add(_argument, 1); };
   let one = add_one(0);
   return one;
 }

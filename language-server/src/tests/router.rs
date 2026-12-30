@@ -16,11 +16,7 @@ fn recompile_after_no_changes_does_not_redownload_dependencies() {
     let paths = ProjectPaths::new("/app".into());
     let (io, mut router) = set_up_minimal_router(&paths);
 
-    assert_eq!(
-        compile(&mut router, &paths),
-        Ok(()),
-        "Pre-condition: Initial compile should succeed"
-    );
+    compile(&mut router, &paths).expect("Pre-condition: Initial compile should succeed");
 
     {
         let mut actions = io.actions.lock().unwrap();
@@ -31,11 +27,7 @@ fn recompile_after_no_changes_does_not_redownload_dependencies() {
         actions.clear();
     }
 
-    assert_eq!(
-        compile(&mut router, &paths),
-        Ok(()),
-        "Recompile should succeed"
-    );
+    compile(&mut router, &paths).expect("Recompile should succeed");
 
     {
         let actions = io.actions.lock().unwrap();
@@ -55,19 +47,12 @@ fn deleting_build_dir_redownloads_dependencies() {
     io.actions.lock().unwrap().clear();
 
     io.delete_directory(&paths.build_directory()).unwrap();
-    assert_eq!(
-        compile(&mut router, &paths),
-        Ok(()),
-        "Compile after deleting build directory should succeed"
+    compile(&mut router, &paths).expect("Compile after deleting build directory should succeed");
+    let actions = io.actions.lock().unwrap();
+    assert!(
+        actions.contains(&Action::DownloadDependencies),
+        "Compile after deleting build directory should re-download dependencies"
     );
-
-    {
-        let actions = io.actions.lock().unwrap();
-        assert!(
-            actions.contains(&Action::DownloadDependencies),
-            "Compile after deleting build directory should re-download dependencies"
-        );
-    }
 }
 
 #[test]
@@ -85,11 +70,7 @@ fn changing_config_redownloads_dependencies() {
         .try_set_modification_time(&paths.root_config(), SystemTime::now())
         .unwrap();
 
-    assert_eq!(
-        compile(&mut router, &paths),
-        Ok(()),
-        "Compile after changing gleam.toml should succeed"
-    );
+    compile(&mut router, &paths).expect("Compile after changing gleam.toml should succeed");
 
     {
         let actions = io.actions.lock().unwrap();

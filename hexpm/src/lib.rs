@@ -321,6 +321,7 @@ pub fn repository_v2_get_versions_request(
 pub fn repository_v2_get_versions_response(
     response: http::Response<Vec<u8>>,
     public_key: &[u8],
+    expected_repository: &str,
 ) -> Result<HashMap<String, Vec<Version>>, ApiError> {
     let (parts, body) = response.into_parts();
 
@@ -333,21 +334,29 @@ pub fn repository_v2_get_versions_response(
     let mut body = Vec::new();
     decoder.read_to_end(&mut body).map_err(ApiError::Io)?;
 
-    repository_v2_get_versions_body(&body, public_key)
+    repository_v2_get_versions_body(&body, public_key, expected_repository)
 }
 
 /// Parse a signed binary message containing all of the packages on the package registry.
 pub fn repository_v2_get_versions_body(
     protobuf_bytes: &Vec<u8>,
     public_key: &[u8],
+    expected_repository: &str,
 ) -> Result<HashMap<String, Vec<Version>>, ApiError> {
     let signed = Signed::decode(protobuf_bytes.as_slice()).map_err(ApiError::InvalidProtobuf)?;
 
     let payload =
         verify_payload(signed, public_key).map_err(|_| ApiError::IncorrectPayloadSignature)?;
 
-    let versions = Versions::decode(payload.as_slice())
-        .map_err(ApiError::InvalidProtobuf)?
+    let versions = Versions::decode(payload.as_slice()).map_err(ApiError::InvalidProtobuf)?;
+    if versions.repository != expected_repository {
+        return Err(ApiError::IncorrectRepositoryName {
+            expected: expected_repository.to_string(),
+            actual: versions.repository,
+        });
+    }
+
+    let versions = versions
         .packages
         .into_iter()
         .map(|package| {
@@ -388,6 +397,8 @@ pub fn repository_v2_get_package_request(
 pub fn repository_v2_get_package_response(
     response: http::Response<Vec<u8>>,
     public_key: &[u8],
+    expected_name: &str,
+    expected_repository: &str,
 ) -> Result<Package, ApiError> {
     let (parts, body) = response.into_parts();
 
@@ -406,13 +417,15 @@ pub fn repository_v2_get_package_response(
     let mut body = Vec::new();
     decoder.read_to_end(&mut body).map_err(ApiError::Io)?;
 
-    repository_v2_package_parse_body(&body, public_key)
+    repository_v2_package_parse_body(&body, public_key, expected_name, expected_repository)
 }
 
 /// Parse a signed binary message containing the information for a package in the repository.
 pub fn repository_v2_package_parse_body(
     protobuf_bytes: &Vec<u8>,
     public_key: &[u8],
+    expected_name: &str,
+    expected_repository: &str,
 ) -> Result<Package, ApiError> {
     let signed = Signed::decode(protobuf_bytes.as_slice()).map_err(ApiError::InvalidProtobuf)?;
 
@@ -427,6 +440,20 @@ pub fn repository_v2_package_parse_body(
         advisories: proto_advisories,
         releases: proto_releases,
     } = package;
+
+    if repository != expected_repository {
+        return Err(ApiError::IncorrectRepositoryName {
+            expected: expected_repository.to_string(),
+            actual: repository,
+        });
+    }
+
+    if name != expected_name {
+        return Err(ApiError::IncorrectPackageName {
+            expected: expected_name.to_string(),
+            actual: name,
+        });
+    }
 
     let advisories = proto_advisories
         .into_iter()
@@ -804,6 +831,8 @@ pub enum ApiError {
     UnexpectedResponse(StatusCode, String),
     InvalidPackageNameFormat(String),
     IncorrectPayloadSignature,
+    IncorrectPackageName { expected: String, actual: String },
+    IncorrectRepositoryName { expected: String, actual: String },
     InvalidProtobuf(prost::DecodeError),
     InvalidVersionFormat(String),
     NotFound,
@@ -850,6 +879,14 @@ impl ApiError {
             }
             ApiError::IncorrectPayloadSignature => {
                 "The payload signature does not match the downloaded payload".into()
+            }
+            ApiError::IncorrectPackageName { expected, actual } => {
+                format!("The signed package metadata was for {actual} instead of {expected}")
+            }
+            ApiError::IncorrectRepositoryName { expected, actual } => {
+                format!(
+                    "The signed registry metadata was for repository {actual} instead of {expected}"
+                )
             }
             ApiError::InvalidProtobuf(decode_error) => decode_error.to_string(),
             ApiError::InvalidVersionFormat(error) => format!("Unexpected version format {error}"),
@@ -945,8 +982,7 @@ fn proto_to_release(
         .into_iter()
         .map(proto_to_dependency)
         .collect::<Result<HashMap<_, _>, _>>()?;
-    let version =
-        Version::try_from(release.version.as_str()).expect("valid version format from Hex");
+    let version = Version::parse(release.version.as_str()).expect("valid version format from Hex");
     let security_advisories = release
         .advisory_indexes
         .iter()

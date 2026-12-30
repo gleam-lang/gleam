@@ -18,8 +18,8 @@ export function main() {
   let func = () => { return tmp; };
   let _block;
   {
-    let tmp$1 = func();
-    _block = (_capture) => { return tmp$1(1, _capture); };
+    let _captured = func();
+    _block = (_argument) => { return _captured(1, _argument); };
   }
   let tmp$1 = _block;
   return tmp$1(2);

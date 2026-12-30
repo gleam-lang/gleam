@@ -3,7 +3,7 @@
 
 [package]
 name = "gleam-core"
-version = "1.19.2"
+version = "1.20.0"
 authors = ["Louis Pilfold <louis@lpil.uk>"]
 edition = "2024"
 license = "Apache-2.0"
@@ -38,7 +38,7 @@ id-arena = "2"
 # Bijective (bi-directional) hashmap
 bimap = { version = "0.6.3", features = ["serde"] }
 # Encryption
-age = { version = "0.12", features = ["armor"] }
+age = { version = "0.13", features = ["armor"] }
 radix_trie = "0.3"
 # Ensuring recursive type-checking doesn't stack overflow
 stacker = "0.1.21"

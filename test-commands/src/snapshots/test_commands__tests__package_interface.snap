@@ -19,9 +19,9 @@ expression: contents
           "implementations": {
             "gleam": false,
             "uses-erlang-externals": true,
-            "uses-javascript-externals": false,
+            "uses-javascript-externals": true,
             "can-run-on-erlang": true,
-            "can-run-on-javascript": false
+            "can-run-on-javascript": true
           },
           "parameters": [],
           "return": {

@@ -9,7 +9,7 @@ use gleam_core::{
     analyse::TargetSupport,
     ast::{CallArg, Statement, TypedExpr, TypedFunction},
     build::{Codegen, Compile, ErlangOutput, Mode, Options, Package, Target},
-    config::{GleamVersion, PackageConfig, SpdxLicense},
+    config::{GleamVersion, PackageConfig, Repository, SpdxLicense},
     dependency::PackageFetcher as _,
     docs::{Dependency, DependencyKind, DocContext},
     error::{FileIoCause, InvalidReadmeReason, SmallVersion, wrap},
@@ -23,8 +23,9 @@ use gleam_core::{
 };
 use hexpm::version::{Range, Version};
 use itertools::Itertools;
+use regex::Regex;
 use sha2::Digest;
-use std::{collections::HashMap, io::Write};
+use std::{collections::HashMap, io::Write, sync::OnceLock};
 
 use crate::{
     build, cli, dependencies::HttpPackageFetcher, docs, fs, http::HttpClient, new::default_readme,
@@ -35,11 +36,9 @@ const CORE_TEAM_PUBLISH_PASSWORD: &str = "Trans rights are human rights";
 pub fn command(paths: &ProjectPaths, replace: bool, i_am_sure: bool) -> Result<()> {
     let mut config = crate::config::root_config(paths)?;
 
-    let should_publish = check_for_gleam_prefix(&config)?
-        && check_for_version_zero(&config)?
-        && check_repo_url(&config, i_am_sure)?;
-
+    let should_publish = check_for_gleam_prefix(&config)? && check_repo_url(&config, i_am_sure)?;
     check_for_invalid_readme(&config, paths)?;
+    check_for_version_zero(&config)?;
 
     if !should_publish {
         println!("Not publishing.");
@@ -153,9 +152,24 @@ HTML documentation will work:
     Ok(())
 }
 
+static MARKDOWN_COMMENT: OnceLock<Regex> = OnceLock::new();
+
 fn check_for_invalid_readme(config: &PackageConfig, paths: &ProjectPaths) -> Result<(), Error> {
     let normalise = |string: String| {
-        string
+        // We need to start by stripping away all markdown comments, otherwise
+        // an empty markdown document with just some comments would erroneously
+        // be considered not empty!
+        MARKDOWN_COMMENT
+            .get_or_init(|| {
+                Regex::new("<!--(?s:.*?)-->")
+                    //              ^^^ ^^^ Match with any character until you run
+                    //                  into a '-->'
+                    //           ^^^ This means: within this non capturing group
+                    //               '.' should also match with newlines.
+                    //               We need it because comments can span multiple lines!
+                    .expect("readme comment RE regex")
+            })
+            .replace_all(&string, "")
             .trim()
             .replace("\r\n", "")
             .replace("\n", "")
@@ -362,26 +376,12 @@ valid, {} returned status {}",
 }
 
 /// Ask for confirmation if the package name if a v0.x.x version
-fn check_for_version_zero(config: &PackageConfig) -> Result<bool, Error> {
-    if config.version.major != 0 {
-        return Ok(true);
+fn check_for_version_zero(config: &PackageConfig) -> Result<(), Error> {
+    if config.version.major == 0 {
+        Err(Error::CannotPublishV0)
+    } else {
+        Ok(())
     }
-
-    println!(
-        "You are about to publish a release that is below version 1.0.0.
-
-Semantic versioning doesn't apply to version 0.x.x releases, so your
-users will not be protected from breaking changes. This can result
-in a poor user experience where packages can break unexpectedly with
-updates that would normally be safe.
-
-If your package is not ready to be used in production it should not
-be published.
-\n"
-    );
-    let should_publish = cli::confirm_with_text("I am not using semantic versioning")?;
-    println!();
-    Ok(should_publish)
 }
 
 /// Checks that the changes in this version match up with the bump in version
@@ -790,6 +790,7 @@ fn metadata_config<'a>(
         source_files,
         generated_files,
         licenses: &config.licences,
+        source: ReleaseSource::from_config(config),
         links: config
             .links
             .iter()
@@ -1006,6 +1007,7 @@ pub struct ReleaseMetadata<'a> {
     source_files: &'a [Utf8PathBuf],
     generated_files: &'a [(Utf8PathBuf, String)],
     licenses: &'a Vec<SpdxLicense>,
+    source: Option<ReleaseSource<'a>>,
     links: Vec<(&'a str, http::Uri)>,
     requirements: Vec<ReleaseRequirement<'a>>,
     build_tools: Vec<&'a str>,
@@ -1039,7 +1041,7 @@ impl ReleaseMetadata<'_> {
 {{<<"description">>, <<"{description}"/utf8>>}}.
 {{<<"licenses">>, [{licenses}]}}.
 {{<<"build_tools">>, [{build_tools}]}}.
-{{<<"links">>, [{links}
+{source}{{<<"links">>, [{links}
 ]}}.
 {{<<"requirements">>, [{requirements}
 ]}}.
@@ -1056,6 +1058,11 @@ impl ReleaseMetadata<'_> {
                 .map(file)
                 .sorted()
                 .join(","),
+            source = self
+                .source
+                .as_ref()
+                .map(ReleaseSource::as_erlang)
+                .unwrap_or_default(),
             links = self.links.iter().map(link).join(","),
             licenses = self.licenses.iter().map(|l| quotes(l.as_ref())).join(", "),
             build_tools = self.build_tools.iter().map(|l| quotes(l)).join(", "),
@@ -1065,6 +1072,72 @@ impl ReleaseMetadata<'_> {
                 .map(ReleaseRequirement::as_erlang)
                 .join(",")
         )
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ReleaseSource<'a> {
+    url: String,
+    revision: Option<String>,
+    directory: Option<&'a str>,
+}
+
+impl<'a> ReleaseSource<'a> {
+    fn from_config(config: &'a PackageConfig) -> Option<Self> {
+        let repository = config.repository.as_ref()?;
+        let root = match repository {
+            Repository::BitBucket { user, repo, .. } => {
+                format!("https://bitbucket.org/{user}/{repo}")
+            }
+            _ => repository.url(),
+        };
+        let root = root.trim_end_matches('/');
+        let url = root.parse::<http::Uri>().ok()?;
+
+        // Hex requires a repository root and relative, decoded tag and directory paths.
+        let valid_path = |path: &str| {
+            path.len() <= 4096
+                && !path.bytes().any(|b| b.is_ascii_control() || b == b'\\')
+                && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+        };
+        if url.scheme_str() != Some("https")
+            || url.authority().is_none_or(|a| a.as_str().contains('@'))
+            || url.query().is_some()
+            || root.len() > 2048
+            || root.contains(['%', '#'])
+            || !url.path().strip_prefix('/').is_some_and(valid_path)
+        {
+            return None;
+        }
+
+        let revision = (!matches!(repository, Repository::Custom { .. }))
+            .then(|| config.tag_for_version(&config.version))
+            .filter(|tag| valid_path(tag));
+        let directory = repository
+            .path()
+            .map(|path| path.trim_matches('/'))
+            .filter(|path| valid_path(path));
+        Some(Self {
+            url: root.to_string(),
+            revision,
+            directory,
+        })
+    }
+
+    fn as_erlang(&self) -> String {
+        fn field(key: &str, value: &str) -> String {
+            let value = quotes(&value.replace('"', "\\\""));
+            format!("{{<<\"{key}\">>, {value}}}.\n")
+        }
+
+        let mut source = field("source_url", &self.url);
+        if let Some(revision) = &self.revision {
+            source.push_str(&field("source_ref", revision));
+        }
+        if let Some(directory) = self.directory {
+            source.push_str(&field("source_directory", directory));
+        }
+        source
     }
 }
 
@@ -1103,7 +1176,7 @@ fn release_metadata_as_erlang() {
             licence: "MPL-2.0".into(),
         },
     ];
-    let version = "1.2.3".try_into().unwrap();
+    let version = "1.2.3".parse().unwrap();
     let homepage = "https://gleam.run".parse().unwrap();
     let github = "https://github.com/lpil/myapp".parse().unwrap();
     let req1 = Range::new("~> 1.2.3 or >= 5.0.0".into()).unwrap();
@@ -1124,6 +1197,7 @@ fn release_metadata_as_erlang() {
             (src.join("whatever.erl"), "".into()),
         ],
         licenses: &licences,
+        source: None,
         links: vec![("homepage", homepage), ("github", github)],
         requirements: vec![
             ReleaseRequirement {
@@ -1200,6 +1274,65 @@ fn release_metadata_as_erlang() {
 }
 
 #[test]
+fn repository_metadata() {
+    let config = PackageConfig {
+        name: "demo".into(),
+        version: "1.2.3".parse().unwrap(),
+        repository: Some(Repository::GitHub {
+            user: "acme".into(),
+            repo: "project".into(),
+            tag_prefix: Some("demo-".into()),
+            path: Some("/packages/demo/".into()),
+        }),
+        ..PackageConfig::default()
+    };
+    let metadata = metadata_config(&config, &HashMap::new(), &[], &[]).unwrap();
+    insta::assert_snapshot!(metadata);
+}
+
+#[test]
+fn bitbucket_repository_metadata() {
+    let config = PackageConfig {
+        repository: Some(Repository::BitBucket {
+            user: "acme".into(),
+            repo: "project".into(),
+            tag_prefix: None,
+            path: None,
+        }),
+        ..PackageConfig::default()
+    };
+    let source = ReleaseSource::from_config(&config).unwrap();
+    assert_eq!(source.url, "https://bitbucket.org/acme/project");
+    assert_eq!(source.revision.as_deref(), Some("v0.1.0"));
+    assert_eq!(source.directory, None);
+}
+
+#[test]
+fn custom_repository_metadata() {
+    let mut config = PackageConfig::default();
+    assert!(ReleaseSource::from_config(&config).is_none());
+    config.repository = Some(Repository::Custom {
+        url: "https://example.com/project/".into(),
+        tag_prefix: None,
+    });
+    let source = ReleaseSource::from_config(&config).unwrap();
+    assert_eq!(
+        source.as_erlang(),
+        "{<<\"source_url\">>, <<\"https://example.com/project\"/utf8>>}.\n"
+    );
+    for url in [
+        "http://example.com/project",
+        "https://example.com/project#readme",
+    ] {
+        config.repository = Some(Repository::Custom {
+            url: url.into(),
+            tag_prefix: None,
+        });
+        assert!(ReleaseSource::from_config(&config).is_none());
+    }
+}
+
+#[test]
 fn prevent_publish_local_dependency() {
     let config = PackageConfig {
         dependencies: [("provided".into(), Requirement::path("./path/to/package"))].into(),
@@ -1210,6 +1343,19 @@ fn prevent_publish_local_dependency() {
         Err(Error::PublishNonHexDependencies {
             package: "provided".into()
         })
+    );
+}
+
+#[test]
+fn prevent_publish_local_dependency_error_message() {
+    let config = PackageConfig {
+        dependencies: [("provided".into(), Requirement::path("./path/to/package"))].into(),
+        ..PackageConfig::default()
+    };
+    let result = metadata_config(&config, &HashMap::new(), &[], &[]);
+    insta::assert_snapshot!(
+        insta::internals::AutoName,
+        result.unwrap_err().pretty_string()
     );
 }
 
@@ -1228,6 +1374,23 @@ fn prevent_publish_git_dependency() {
         Err(Error::PublishNonHexDependencies {
             package: "provided".into()
         })
+    );
+}
+
+#[test]
+fn prevent_publish_git_dependency_error_message() {
+    let config = PackageConfig {
+        dependencies: [(
+            "provided".into(),
+            Requirement::git("https://github.com/gleam-lang/gleam.git", "da6e917"),
+        )]
+        .into(),
+        ..PackageConfig::default()
+    };
+    let result = metadata_config(&config, &HashMap::new(), &[], &[]);
+    insta::assert_snapshot!(
+        insta::internals::AutoName,
+        result.unwrap_err().pretty_string()
     );
 }
 

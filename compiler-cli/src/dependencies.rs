@@ -24,7 +24,7 @@ use gleam_core::{
         DependencyResolutionFailureReason, FileIoAction, FileIoCause, FileKind,
         ShellCommandFailureReason, StandardIoAction,
     },
-    hex::{self, HEXPM_PUBLIC_KEY},
+    hex::{self, HEXPM_PUBLIC_KEY, HEXPM_REPOSITORY},
     io::{HttpClient as _, TarUnpacker, WrappedReader},
     manifest::{Base16Checksum, Manifest, ManifestPackage, ManifestPackageSource, PackageChanges},
     paths::ProjectPaths,
@@ -249,7 +249,7 @@ pub fn audit(paths: &ProjectPaths, format: AuditOutputFormat) -> Result<i32> {
     let (_, manifest) = resolve_project_packages(paths, &package_fetcher)?;
     let audit = Audit::audit_manifest(&manifest.packages, &package_fetcher)?;
 
-    print!("{}", audit.as_output(format));
+    println!("{}", audit.as_output(format));
 
     let exit_status_code = if audit.is_empty() { 0 } else { 1 };
 
@@ -1765,8 +1765,13 @@ impl dependency::PackageFetcher for HttpPackageFetcher {
         );
         let response = self.runtime.block_on(self.http.send(request))?;
 
-        let package = hexpm::repository_v2_get_package_response(response, HEXPM_PUBLIC_KEY)
-            .map_err(Error::hex)?;
+        let package = hexpm::repository_v2_get_package_response(
+            response,
+            HEXPM_PUBLIC_KEY,
+            package_name,
+            HEXPM_REPOSITORY,
+        )
+        .map_err(Error::hex)?;
         let package = Rc::new(package);
         self.cache_package(package_name, Rc::clone(&package));
         Ok(package)

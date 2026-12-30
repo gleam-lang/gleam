@@ -212,13 +212,6 @@ jobs:
         working-directory: ./test/project_erlang_windows
         if: ${{ runner.os == 'Windows' && matrix.run-integration-tests }}
 
-      - name: test/project_erlang export package-information
-        run: |
-          gleam export package-information --out="gleam.json"
-          cat gleam.json
-        working-directory: ./test/project_erlang
-        if: ${{ matrix.run-integration-tests }}
-
       - name: test/external_only_javascript
         run: ./test.sh
         working-directory: ./test/external_only_javascript
@@ -229,13 +222,6 @@ jobs:
       - name: test/external_only_erlang
         run: ./test.sh
         working-directory: ./test/external_only_erlang
-        if: ${{ matrix.run-integration-tests }}
-        env:
-          GLEAM_COMMAND: gleam
-
-      - name: test/root_package_not_compiled_when_running_dep
-        run: ./test.sh
-        working-directory: ./test/root_package_not_compiled_when_running_dep
         if: ${{ matrix.run-integration-tests }}
         env:
           GLEAM_COMMAND: gleam
@@ -276,51 +262,6 @@ jobs:
         if: ${{ matrix.run-integration-tests }}
         env:
           GLEAM_COMMAND: gleam
-
-      - name: Test project generation
-        run: |
-          gleam new lib_project
-          cd lib_project
-          gleam run
-          gleam test
-
-          # Test adding of deps
-          gleam add exception    # No specifier
-          gleam add gleam_http@4 # Version specifier
-          gleam test
-
-          # Test documentation generation
-          gleam docs build
-
-          # Assert that module metadata has been written
-          ls build/dev/erlang/lib_project/_gleam_artefacts/lib_project.cache
-
-          # Assert that HTML docs and their assets have been written
-          ls build/dev/docs/lib_project/index.html
-          ls build/dev/docs/lib_project/lib_project.html
-          ls build/dev/docs/lib_project/css/atom-one-light.min.css
-          ls build/dev/docs/lib_project/css/atom-one-dark.min.css
-          ls build/dev/docs/lib_project/css/index.css
-          ls build/dev/docs/lib_project/js/highlight.min.js
-          ls build/dev/docs/lib_project/js/highlightjs-gleam.js
-          ls build/dev/docs/lib_project/js/highlightjs-erlang.min.js
-          ls build/dev/docs/lib_project/js/highlightjs-elixir.min.js
-          ls build/dev/docs/lib_project/js/highlightjs-javascript.min.js
-          ls build/dev/docs/lib_project/js/highlightjs-typescript.min.js
-          ls build/dev/docs/lib_project/js/lunr.min.js
-          ls build/dev/docs/lib_project/js/index.js
-          ls build/dev/docs/lib_project/fonts/karla-v23-bold-latin-ext.woff2
-          ls build/dev/docs/lib_project/fonts/karla-v23-bold-latin.woff2
-          ls build/dev/docs/lib_project/fonts/karla-v23-regular-latin-ext.woff2
-          ls build/dev/docs/lib_project/fonts/karla-v23-regular-latin.woff2
-          ls build/dev/docs/lib_project/fonts/ubuntu-mono-v15-regular-cyrillic-ext.woff2
-          ls build/dev/docs/lib_project/fonts/ubuntu-mono-v15-regular-cyrillic.woff2
-          ls build/dev/docs/lib_project/fonts/ubuntu-mono-v15-regular-greek-ext.woff2
-          ls build/dev/docs/lib_project/fonts/ubuntu-mono-v15-regular-greek.woff2
-          ls build/dev/docs/lib_project/fonts/ubuntu-mono-v15-regular-latin-ext.woff2
-          ls build/dev/docs/lib_project/fonts/ubuntu-mono-v15-regular-latin.woff2
-          ls build/dev/docs/lib_project/fonts/ubuntu-mono-v15-regular-box.woff2
-        if: ${{ matrix.run-integration-tests }}
 
   test-wasm:
     runs-on: ubuntu-latest
@@ -520,18 +461,6 @@ jobs:
       - name: Test FFI in subdirectories
         run: make
         working-directory: ./test/subdir_ffi
-
-      - name: test/unicode_path
-        run: make
-        working-directory: ./test/unicode_path ⭐
-
-      - name: test/assert
-        run: make test-all
-        working-directory: ./test/assert
-
-      - name: Test publishing with default main
-        run: ./test.sh
-        working-directory: ./test/publishing_default_main
 
       - name: Test publishing with src symlink escape
         run: ./test.sh
