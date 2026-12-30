@@ -233,6 +233,7 @@ impl<'ast> visit::Visit<'ast> for FunctionParameterReferences<'_> {
     fn visit_typed_bit_array_size_variable(
         &mut self,
         _location: &'ast SrcSpan,
+        _module: &'ast Option<(EcoString, SrcSpan)>,
         _name: &'ast EcoString,
         constructor: &'ast Option<Box<ValueConstructor>>,
         _type_: &'ast Arc<Type>,

@@ -3017,6 +3017,7 @@ pub enum BitArraySize<Type> {
 
     Variable {
         location: SrcSpan,
+        module: Option<(EcoString, SrcSpan)>,
         name: EcoString,
         constructor: Option<Box<ValueConstructor>>,
         type_: Type,
@@ -3529,6 +3530,21 @@ impl TypedPattern {
         }
 
         match self {
+            Pattern::BitArraySize(BitArraySize::Variable {
+                module: Some((module_alias, module_location)),
+                constructor: Some(constructor),
+                ..
+            }) if module_location.contains(byte_index) => match &constructor.variant {
+                ValueConstructorVariant::ModuleConstant { module, .. }
+                | ValueConstructorVariant::ModuleFn { module, .. }
+                | ValueConstructorVariant::Record { module, .. } => Some(Located::ModuleName {
+                    location: *module_location,
+                    module_name: module.clone(),
+                    module_alias: module_alias.clone(),
+                    layer: Layer::Value,
+                }),
+                ValueConstructorVariant::LocalVariable { .. } => Some(Located::Pattern(self)),
+            },
             Pattern::Int { .. }
             | Pattern::Float { .. }
             | Pattern::String { .. }

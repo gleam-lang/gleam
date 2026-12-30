@@ -225,3 +225,9 @@ pub fn bit_array_segment_assignment_proved_by_a_guarded_clause_test() {
   assert go(<<3, 2>>, False) == -1
   assert go(<<1, 3>>, False) == -1
 }
+
+// Test qualified constant in bit array pattern size
+pub fn qualified_constant_in_pattern_size_test() {
+  let assert <<value:size(importable.byte_size)>> = <<42>>
+  assert value == 42
+}

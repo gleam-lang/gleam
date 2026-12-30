@@ -530,6 +530,38 @@ pub fn go(wibble: String) {
     )
 }
 
+#[test]
+fn qualified_constant_in_pattern_size() {
+    assert_erl!(
+        ("thepackage", "wibble", "pub const wobble = 8"),
+        "
+import wibble
+
+pub fn go(data) {
+  let assert <<value:size(wibble.wobble)>> = data
+  value
+}
+"
+    );
+}
+
+#[test]
+fn qualified_constant_in_pattern_size_expression() {
+    assert_erl!(
+        ("thepackage", "wibble", "pub const wobble = 2"),
+        "
+import wibble
+
+const wubble = 4
+
+pub fn go(data) {
+  let assert <<value:size(wibble.wobble * wubble)>> = data
+  value
+}
+"
+    );
+}
+
 // https://github.com/gleam-lang/gleam/issues/5208
 #[test]
 fn unit_with_bits_option() {

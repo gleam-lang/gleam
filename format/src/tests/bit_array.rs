@@ -571,3 +571,25 @@ fn preserve_user_inserted_curly_braces_with_binary_operators_when_line_is_long()
 "
     );
 }
+
+#[test]
+fn simple_qualified_constant_in_pattern_size() {
+    assert_format!(
+        "pub fn main() {
+  let assert <<value:size(wibble.wobble)>> = data
+  value
+}
+"
+    );
+}
+
+#[test]
+fn simple_qualified_constant_in_pattern_size_expression() {
+    assert_format!(
+        "pub fn main() {
+  let assert <<value:size(wibble.wobble * wubble)>> = data
+  value
+}
+"
+    );
+}
