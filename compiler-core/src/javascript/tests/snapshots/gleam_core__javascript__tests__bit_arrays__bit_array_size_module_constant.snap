@@ -1,0 +1,32 @@
+---
+source: compiler-core/src/javascript/tests/bit_arrays.rs
+expression: "\nimport wibble\n\npub fn run(data) {\n  case data {\n    <<x:bytes-size(wibble.size), _:bits>> -> x\n    _ -> data\n  }\n}\n"
+---
+----- SOURCE CODE
+-- wibble.gleam
+pub const size = 2
+
+-- main.gleam
+
+import wibble
+
+pub fn run(data) {
+  case data {
+    <<x:bytes-size(wibble.size), _:bits>> -> x
+    _ -> data
+  }
+}
+
+
+----- COMPILED JAVASCRIPT
+import { bitArraySlice } from "../gleam.mjs";
+import * as $wibble from "../wibble.mjs";
+
+export function run(data) {
+  if ($wibble.size * 8 >= 0 && data.bitSize >= $wibble.size * 8) {
+    let x = bitArraySlice(data, 0, $wibble.size * 8);
+    return x;
+  } else {
+    return data;
+  }
+}

@@ -4166,12 +4166,37 @@ where
         match self.token0.take() {
             Some((start, Token::Name { name }, end)) => {
                 self.advance();
-                Ok(BitArraySize::Variable {
+                let mut unit = BitArraySize::Variable {
                     location: SrcSpan { start, end },
                     name,
                     constructor: None,
                     type_: (),
-                })
+                };
+
+                // `a.b.c` could be fields of a record or a value from an
+                // imported module: like guards, we parse it as field access
+                // and the type checker works out which one it is.
+                while self.maybe_one(&Token::Dot).is_some() {
+                    match self.token0.take() {
+                        Some((label_start, Token::Name { name: label }, label_end)) => {
+                            self.advance();
+                            unit = BitArraySize::FieldAccess {
+                                location: SrcSpan::new(start, label_end),
+                                label_location: SrcSpan::new(label_start, label_end),
+                                label,
+                                index: None,
+                                container: Box::new(unit),
+                                type_: (),
+                            };
+                        }
+                        token => {
+                            self.token0 = token;
+                            return self.next_token_unexpected(vec!["A field name".into()]);
+                        }
+                    }
+                }
+
+                Ok(unit)
             }
             Some((start, Token::Int { value, int_value }, end)) => {
                 self.advance();
