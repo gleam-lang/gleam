@@ -105,6 +105,7 @@ fn compile_modules(
             dev_dependencies: &HashSet::new(),
             target_support: TargetSupport::Enforced,
             package_config: &config,
+            warn_on_transitive_imports: true,
         }
         .infer_module(ast, line_numbers, "".into())
         .expect("should successfully infer");

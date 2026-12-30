@@ -88,6 +88,7 @@ pub fn compile_test_project(
             dev_dependencies: &std::collections::HashSet::new(),
             target_support: TargetSupport::NotEnforced,
             package_config: &dep_config,
+            warn_on_transitive_imports: true,
         }
         .infer_module(ast, line_numbers, "".into())
         .expect("should successfully infer dep Erlang");
@@ -112,6 +113,7 @@ pub fn compile_test_project(
         dev_dependencies: &std::collections::HashSet::new(),
         target_support: TargetSupport::NotEnforced,
         package_config: &config,
+        warn_on_transitive_imports: true,
     }
     .infer_module(ast, line_numbers, path.clone())
     .expect("should successfully infer root Erlang");

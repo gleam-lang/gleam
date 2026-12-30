@@ -83,6 +83,7 @@ pub fn command(options: CompilePackage) -> Result<()> {
     );
     compiler.write_entrypoint = false;
     compiler.write_metadata = true;
+    compiler.warn_on_transitive_imports = false;
     compiler
         .compile(
             &warnings,
