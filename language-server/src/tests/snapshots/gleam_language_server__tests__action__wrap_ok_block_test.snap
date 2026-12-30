@@ -1,0 +1,29 @@
+---
+source: language-server/src/tests/action.rs
+expression: "fn side_effect() -> Nil {\n  todo\n}\n\nfn go() {\n  let wibble: Result(Int, Nil) = {\n    side_effect()\n    1\n  }\n}"
+---
+----- BEFORE ACTION
+fn side_effect() -> Nil {
+  todo
+}
+
+fn go() {
+  let wibble: Result(Int, Nil) = {
+    side_effect()
+    1
+    ↑
+  }
+}
+
+
+----- AFTER ACTION
+fn side_effect() -> Nil {
+  todo
+}
+
+fn go() {
+  let wibble: Result(Int, Nil) = {
+    side_effect()
+    Ok(1)
+  }
+}

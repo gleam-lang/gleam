@@ -1,0 +1,27 @@
+---
+source: language-server/src/tests/action.rs
+expression: "type Wibble { Wibble }\n\nfn wobble(arg: Result(Wibble, Nil)) {\n  todo\n}\n\nfn go() {\n  wobble(Wibble)\n}"
+---
+----- BEFORE ACTION
+type Wibble { Wibble }
+
+fn wobble(arg: Result(Wibble, Nil)) {
+  todo
+}
+
+fn go() {
+  wobble(Wibble)
+         ↑      
+}
+
+
+----- AFTER ACTION
+type Wibble { Wibble }
+
+fn wobble(arg: Result(Wibble, Nil)) {
+  todo
+}
+
+fn go() {
+  wobble(Ok(Wibble))
+}
