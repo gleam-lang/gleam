@@ -27,6 +27,7 @@ use hexpm::version::{LowestVersion, Version};
 use imbl::hashmap;
 use itertools::Itertools;
 use num_bigint::BigInt;
+use std::sync::OnceLock;
 use vec1::{Vec1, vec1};
 
 #[derive(
@@ -89,7 +90,7 @@ impl Implementations {
 /// this current implementation will not be sufficient for anything beyond a
 /// warning message to help people out in certain cases.
 ///
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Purity {
     /// The function is in pure Gleam, and does not reference any language
     /// feature that can cause side effects, such as `panic`, `assert` or `echo`.
@@ -119,19 +120,39 @@ pub enum Purity {
     /// we would be able to properly infer it.
     ///
     Unknown,
+
+    /// Shared by references to a function whose dependency group is still
+    /// being inferred. Only resolved purity is published in module interfaces.
+    #[serde(skip)]
+    Pending(Arc<OnceLock<Purity>>),
 }
 
 impl Purity {
+    pub(crate) fn pending() -> Self {
+        Self::Pending(Arc::default())
+    }
+
+    pub(crate) fn resolved(&self) -> &Self {
+        if let Self::Pending(slot) = self {
+            slot.get().unwrap_or(self)
+        } else {
+            self
+        }
+    }
+
     pub fn is_pure(&self) -> bool {
-        match self {
+        match self.resolved() {
             Purity::Pure | Purity::TrustedPure => true,
-            Purity::Impure | Purity::Unknown => false,
+            Purity::Impure | Purity::Unknown | Purity::Pending(_) => false,
         }
     }
 
     #[must_use]
     pub fn merge(self, other: Purity) -> Purity {
         match (self, other) {
+            (Purity::Pending(_), _) | (_, Purity::Pending(_)) => {
+                unreachable!("purity must be resolved before merging")
+            }
             // If we call a trusted pure function, the current function remains pure
             (Purity::Pure, Purity::TrustedPure) => Purity::Pure,
             (Purity::Pure, other) => other,
@@ -148,6 +169,47 @@ impl Purity {
             (Purity::Unknown, Purity::Impure) => Purity::Impure,
             (Purity::Unknown, _) => Purity::Impure,
         }
+    }
+}
+
+/// Keep calls in inference order once a callee's purity must be deferred.
+#[derive(Debug, Clone)]
+pub(crate) struct PurityTracker {
+    initial: Purity,
+    calls: Vec<Purity>,
+}
+
+impl PurityTracker {
+    pub(crate) fn new(initial: Purity) -> Self {
+        Self {
+            initial,
+            calls: Vec::new(),
+        }
+    }
+
+    pub(super) fn call(&mut self, callee: Purity) {
+        if self.initial == Purity::Impure {
+            return;
+        }
+        let callee = callee.resolved();
+        if self.calls.is_empty() && !matches!(callee, Purity::Pending(_)) {
+            self.initial = self.initial.clone().merge(callee.clone());
+        } else {
+            self.calls.push(callee.clone());
+        }
+    }
+
+    pub(crate) fn finish(self, slot: Option<Purity>, problems: &mut Problems) -> Purity {
+        if self.calls.is_empty() {
+            if let Some(Purity::Pending(slot)) = slot {
+                slot.set(self.initial.clone())
+                    .expect("function purity already set");
+            }
+            return self.initial;
+        }
+        let slot = slot.unwrap_or_else(Purity::pending);
+        problems.record_function_purity(slot.clone(), self.initial, self.calls);
+        slot
     }
 }
 
@@ -294,7 +356,7 @@ pub(crate) struct ExprTyper<'a, 'b> {
     pub(crate) already_warned_for_unreachable_code: bool,
 
     pub(crate) implementations: Implementations,
-    pub(crate) purity: Purity,
+    pub(crate) purity: PurityTracker,
     pub(crate) current_function_definition: FunctionDefinition,
 
     // Type hydrator for creating types from annotations
@@ -345,7 +407,7 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
             already_warned_for_unreachable_code: false,
             environment,
             implementations,
-            purity,
+            purity: PurityTracker::new(purity),
             current_function_definition: definition,
             minimum_required_version: Version::new(0, 1, 0),
             problems,
@@ -616,7 +678,7 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
             .todo_usages
             .push(reference_location);
 
-        self.purity = Purity::Impure;
+        self.mark_impure();
 
         let message = message.map(|message| Box::new(self.infer_and_unify(*message, string())));
         TypedExpr::Todo {
@@ -630,7 +692,7 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
     fn infer_panic(&mut self, location: SrcSpan, message: Option<Box<UntypedExpr>>) -> TypedExpr {
         let type_ = self.new_unbound_var();
         self.environment.references.panic_usages.push(location);
-        self.purity = Purity::Impure;
+        self.mark_impure();
 
         let message = message.map(|message| Box::new(self.infer_and_unify(*message, string())));
         self.previous_panics = true;
@@ -648,7 +710,7 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
         expression: Option<Box<UntypedExpr>>,
         message: Option<Box<UntypedExpr>>,
     ) -> TypedExpr {
-        self.purity = Purity::Impure;
+        self.mark_impure();
         self.environment.references.echo_usages.push(location);
 
         let expression = if let Some(expression) = expression {
@@ -735,11 +797,26 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
             self.problems.warning(Warning::ImplicitlyDiscardedResult {
                 location: discarded.location(),
             });
-        } else if discarded.is_pure_value_constructor() {
-            self.problems.warning(Warning::UnusedValue {
-                location: discarded.location(),
+        } else {
+            let mut dependencies = Vec::new();
+            let could_be_pure = discarded.is_pure_value_constructor_with(&mut |function| {
+                let purity = function.called_function_purity();
+                if matches!(purity.resolved(), Purity::Pending(_)) {
+                    dependencies.push(purity);
+                    true
+                } else {
+                    purity.is_pure()
+                }
             });
+            if could_be_pure {
+                self.problems
+                    .check_unused_value(discarded.location(), dependencies);
+            }
         }
+    }
+
+    pub(super) fn mark_impure(&mut self) {
+        self.purity = PurityTracker::new(Purity::Impure);
     }
 
     pub(crate) fn infer_statements(
@@ -1240,8 +1317,6 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
         self.already_warned_for_unreachable_code = false;
         self.previous_panics = false;
 
-        let outer_purity = self.purity;
-
         // If an anonymous function can panic, that doesn't mean that the outer
         // function can too, so we track the purity separately. For example, in
         // this code:
@@ -1261,15 +1336,16 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
         // actually pure. Only the anonymous function that it constructs is impure;
         // constructing and returning it does not have any side effects, so there is
         // no way for a call to `divide_partial` to produce any side effects.
-        self.purity = Purity::Pure;
-
-        let (arguments, body) = match self.do_infer_fn(
+        let outer_purity = std::mem::replace(&mut self.purity, PurityTracker::new(Purity::Pure));
+        let result = self.do_infer_fn(
             None,
             arguments,
             expected_arguments,
             body,
             &return_annotation,
-        ) {
+        );
+        let function_purity = std::mem::replace(&mut self.purity, outer_purity);
+        let (arguments, body) = match result {
             Ok(result) => result,
             Err(error) => {
                 self.problems.error(error);
@@ -1283,9 +1359,6 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
         self.already_warned_for_unreachable_code = already_warned_for_unreachable_code;
         self.previous_panics = false;
 
-        let function_purity = self.purity;
-        self.purity = outer_purity;
-
         TypedExpr::Fn {
             location,
             type_,
@@ -1293,7 +1366,7 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
             arguments,
             body,
             return_annotation,
-            purity: function_purity,
+            purity: function_purity.finish(None, self.problems),
         }
     }
 
@@ -1394,7 +1467,7 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
             });
         }
 
-        self.purity = self.purity.merge(fun.called_function_purity());
+        self.purity.call(fun.called_function_purity());
 
         TypedExpr::Call {
             location,
@@ -2425,7 +2498,7 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
                 message,
                 assert_keyword_start,
             } => {
-                self.purity = Purity::Impure;
+                self.mark_impure();
                 let message = match message {
                     Some(message) => {
                         self.track_feature_usage(
@@ -2455,7 +2528,7 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
 
         let value = self.infer(value);
 
-        self.purity = Purity::Impure;
+        self.mark_impure();
 
         if value.is_known_bool() {
             self.problems.warning(Warning::AssertLiteralBool {
@@ -3884,7 +3957,7 @@ impl<'a, 'b> ExprTyper<'a, 'b> {
         let problems_before_speculation = std::mem::take(self.problems);
         let previous_panics = self.previous_panics;
         let already_warned_for_unreachable_code = self.already_warned_for_unreachable_code;
-        let purity = self.purity;
+        let purity = self.purity.clone();
 
         let typed_call_arguments: Vec<Arc<Type>> = call_arguments
             .iter()

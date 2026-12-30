@@ -3,7 +3,7 @@
 
 use super::{
     FieldAccessUsage,
-    expression::{ArgumentKind, CallKind},
+    expression::{ArgumentKind, CallKind, Purity},
 };
 use crate::{
     ast::{BinOp, BitArraySegmentTruncation, Layer, TodoKind},
@@ -19,7 +19,10 @@ use num_bigint::BigInt;
 #[cfg(test)]
 use pretty_assertions::assert_eq;
 use src_span::SrcSpan;
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 use vec1::Vec1;
 
 /// Errors and warnings discovered when compiling a module.
@@ -28,6 +31,15 @@ use vec1::Vec1;
 pub struct Problems {
     errors: Vec<Error>,
     warnings: Vec<Warning>,
+    function_purities: Vec<PendingFunctionPurity>,
+    unused_values: Vec<(SrcSpan, Vec<Purity>)>,
+}
+
+#[derive(Debug, Eq, PartialEq, Clone)]
+struct PendingFunctionPurity {
+    slot: Arc<OnceLock<Purity>>,
+    initial: Purity,
+    calls: Vec<Purity>,
 }
 
 impl Problems {
@@ -53,6 +65,84 @@ impl Problems {
     ///
     pub fn warning(&mut self, warning: Warning) {
         self.warnings.push(warning);
+    }
+
+    pub(crate) fn record_function_purity(
+        &mut self,
+        slot: Purity,
+        initial: Purity,
+        calls: Vec<Purity>,
+    ) {
+        let Purity::Pending(slot) = slot else {
+            unreachable!("expected a pending purity slot")
+        };
+        self.function_purities.push(PendingFunctionPurity {
+            slot,
+            initial,
+            calls,
+        });
+    }
+
+    pub(crate) fn check_unused_value(&mut self, location: SrcSpan, dependencies: Vec<Purity>) {
+        if dependencies.is_empty() {
+            self.warning(Warning::UnusedValue { location });
+        } else {
+            self.unused_values.push((location, dependencies));
+        }
+    }
+
+    pub(crate) fn resolve_function_purities(&mut self) {
+        let functions = std::mem::take(&mut self.function_purities);
+        let mut estimates: HashMap<_, _> = functions
+            .iter()
+            .map(|function| (Arc::as_ptr(&function.slot), function.initial.clone()))
+            .collect();
+
+        // Each estimate can only become less pure as its dependencies are
+        // resolved. Pure cycles therefore keep their original purity.
+        loop {
+            let mut changed = false;
+            for function in &functions {
+                let purity =
+                    function
+                        .calls
+                        .iter()
+                        .fold(function.initial.clone(), |purity, call| {
+                            let resolved = call.resolved();
+                            let callee = if let Purity::Pending(slot) = resolved {
+                                estimates
+                                    .get(&Arc::as_ptr(slot))
+                                    .expect("missing estimate for pending callee")
+                            } else {
+                                resolved
+                            };
+                            purity.merge(callee.clone())
+                        });
+                let previous = estimates
+                    .get_mut(&Arc::as_ptr(&function.slot))
+                    .expect("missing estimate for pending function");
+                changed |= *previous != purity;
+                *previous = purity;
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        for function in functions {
+            let purity = estimates
+                .remove(&Arc::as_ptr(&function.slot))
+                .expect("missing resolved function purity");
+            function
+                .slot
+                .set(purity)
+                .expect("function purity already set");
+        }
+        for (location, dependencies) in std::mem::take(&mut self.unused_values) {
+            if dependencies.iter().all(Purity::is_pure) {
+                self.warning(Warning::UnusedValue { location });
+            }
+        }
     }
 
     /// Take all the errors, leaving an empty vector in its place.
