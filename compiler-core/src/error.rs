@@ -355,7 +355,6 @@ pub enum Error {
     },
 
     GitDependencyPathNotFound {
-        package: String,
         path: String,
         repo: String,
     },
@@ -2567,14 +2566,9 @@ manifest.toml and a version range specified in gleam.toml:
                 }]
             }
 
-            Error::GitDependencyPathNotFound {
-                package,
-                path,
-                repo,
-            } => {
+            Error::GitDependencyPathNotFound { path, repo } => {
                 let text = wrap_format!(
-                    "The path `{path}` does not exist in the git repository `{repo}` \
-for package `{package}`."
+                    "The path `{path}` does not exist in the git repository `{repo}`."
                 );
 
                 vec![Diagnostic {
@@ -3029,13 +3023,9 @@ not be found in the Hex package repository."
             } => eco_format!(
                 "The package {package} is provided multiple times, as {source_1} and {source_2}"
             ),
-            Error::GitDependencyPathNotFound {
-                package,
-                path,
-                repo,
-            } => eco_format!(
-                "The path {path} does not exist in the git repository {repo} for package {package}"
-            ),
+            Error::GitDependencyPathNotFound { path, repo } => {
+                eco_format!("The path {path} does not exist in the git repository {repo}")
+            }
             Error::MissingHexPublishFields { .. } => {
                 "The package was missing required fields for publishing".into()
             }
