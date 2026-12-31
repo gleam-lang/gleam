@@ -284,16 +284,25 @@ where
         let parse_result = self.ensure_no_errors(parse_result)?;
         if let Some((start, token, end)) = self.next_token() {
             // there are still more tokens
-            let expected = vec!["An import, const, type, or function.".into()];
-            return parse_error(
-                ParseErrorType::UnexpectedToken {
-                    token,
-                    expected,
-                    hint: None,
-                    missing_token: None,
-                },
-                SrcSpan { start, end },
-            );
+            return match token {
+                // Prioritize `Unsupported operator` error over everything else
+                Token::UnsupportedOperator { error_value, .. } => parse_error(
+                    ParseErrorType::UnsupportedOperator { error: error_value },
+                    SrcSpan::new(start, end),
+                ),
+                _ => {
+                    let expected = vec!["An import, const, type, or function.".into()];
+                    parse_error(
+                        ParseErrorType::UnexpectedToken {
+                            token,
+                            expected,
+                            hint: None,
+                            missing_token: None,
+                        },
+                        SrcSpan { start, end },
+                    )
+                }
+            };
         }
         // no errors
         Ok(parse_result)

@@ -1,21 +1,26 @@
 ---
 source: compiler-core/src/parse/tests.rs
-assertion_line: 399
-expression: "let wobble: List(Int) = [32]\nwobble++"
+assertion_line: 415
+expression: "let wobble: List(Int) = [32]\nlet wibble: List(Int) = [123]\nwobble ++ wibble"
 ---
 ----- SOURCE CODE
 let wobble: List(Int) = [32]
-wobble++
+let wibble: List(Int) = [123]
+wobble ++ wibble
 
 ----- ERROR
 error: Syntax error
-  ┌─ /src/parse/error.gleam:2:7
+  ┌─ /src/parse/error.gleam:3:8
   │
-2 │ wobble++
-  │       ^^ Unknown operator
+3 │ wobble ++ wibble
+  │        ^^ Unknown operator
 
-Gleam does not support `++` operator, neither for mutable increment
-nor for string/list concatenation.
+Gleam is an immutable language and does not have any operators that
+change the value of an existing variable. You might want to create a
+new variable with the same name as the previous one:
 
-Hint: create new varible if you want to increment a number, use `<>`
-operator for strings, or use `append` function from a respective module.
+   let wibble = 10
+   let blobby = wibble
+   let wibble = wibble + 20
+   assert wibble == 30
+   assert blobby == 10
