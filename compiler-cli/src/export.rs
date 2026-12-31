@@ -3,6 +3,7 @@
 
 use crate::fs::{self, ZipArchive};
 use camino::Utf8PathBuf;
+use ecow::{EcoString, string::ToEcoString};
 use gleam_core::{
     Result,
     analyse::TargetSupport,
@@ -10,8 +11,12 @@ use gleam_core::{
     docs, io,
     paths::ProjectPaths,
     type_::ModuleFunction,
+    version,
 };
-use std::io::Cursor;
+use serde::{Deserialize, Serialize};
+use std::process::Command;
+use std::{env, io::Cursor, path::PathBuf};
+use which::which;
 
 static ENTRYPOINT_FILENAME_POWERSHELL: &str = "entrypoint.ps1";
 static ENTRYPOINT_FILENAME_POSIX_SHELL: &str = "entrypoint.sh";
@@ -20,6 +25,25 @@ static ENTRYPOINT_TEMPLATE_POWERSHELL: &str =
     include_str!("../templates/erlang-shipment-entrypoint.ps1");
 static ENTRYPOINT_TEMPLATE_POSIX_SHELL: &str =
     include_str!("../templates/erlang-shipment-entrypoint.sh");
+
+#[derive(PartialEq, Debug, Serialize, Deserialize)]
+struct VersionInformation {
+    pub version: EcoString,
+    pub location: PathBuf,
+}
+
+#[derive(PartialEq, Debug, Serialize, Deserialize)]
+struct SystemInformation {
+    pub os: EcoString,
+    pub arch: EcoString,
+
+    pub gleam: Option<VersionInformation>,
+    pub bun: Option<VersionInformation>,
+    pub node: Option<VersionInformation>,
+    pub deno: Option<VersionInformation>,
+    pub elixir: Option<VersionInformation>,
+    pub erlang: Option<VersionInformation>,
+}
 
 /// Generate a single file of precompiled Erlang, suitable for CLIs.
 ///
@@ -291,4 +315,93 @@ pub fn package_information(paths: &ProjectPaths, out: Option<Utf8PathBuf>) -> Re
     let config = crate::config::root_config(paths)?;
     let information = docs::package_information_as_json(config);
     write_scoped_path_or_stdout(paths, out, information)
+}
+
+fn version_information<A, S>(program: EcoString, args: A) -> Option<VersionInformation>
+where
+    A: IntoIterator<Item = S>,
+    S: AsRef<std::ffi::OsStr>,
+{
+    // Initially make sure the program exists, this also ensure existence
+    let location = which(&program).ok()?;
+
+    // Prepare the baseline command to be used
+    let mut binding = Command::new(&program);
+    let command = binding.args(args);
+
+    // Execute the command and get the output
+    tracing::info!("Running OS process {:?}", command);
+    let output = command.output().ok()?;
+
+    // Exit early if our status code is != 0
+    output.status.success().then_some(())?;
+
+    // Trim the incoming version we wanted
+    let version: EcoString = String::from_utf8(output.stdout)
+        .ok()?
+        .trim()
+        .to_string()
+        .into();
+
+    // Return the found version information
+    Some(VersionInformation {
+        version: version,
+        location: location,
+    })
+}
+
+fn system_information_as_json(system: SystemInformation) -> String {
+    serde_json::to_string_pretty(&system).expect("JSON module system information serialisation")
+}
+
+fn system_gleam_information() -> Option<VersionInformation> {
+    Some(VersionInformation {
+        version: version::COMPILER_VERSION.into(),
+        location: env::current_exe().ok()?,
+    })
+}
+
+fn system_bun_information() -> Option<VersionInformation> {
+    version_information("bun".to_eco_string(), ["-p", "Bun.version"])
+}
+
+fn system_deno_information() -> Option<VersionInformation> {
+    version_information("deno".to_eco_string(), ["eval", "-p", "Deno.version.deno"])
+}
+
+fn system_node_information() -> Option<VersionInformation> {
+    version_information("node".to_eco_string(), ["-p", "process.versions.node"])
+}
+
+fn system_elixir_information() -> Option<VersionInformation> {
+    version_information("elixir".to_eco_string(), ["--short-version"])
+}
+
+fn system_erlang_information() -> Option<VersionInformation> {
+    version_information(
+        "erl".to_eco_string(),
+        [
+            "-noshell",
+            "-eval",
+            r#"{ok, V} = file:read_file(filename:join([code:root_dir(), "releases", erlang:system_info(otp_release), "OTP_VERSION"])), io:format("~s", [V]), halt()."#,
+        ],
+    )
+}
+
+pub fn system_information(out: Option<Utf8PathBuf>) -> Result<()> {
+    // Read all the various runtime versions
+    let information = system_information_as_json(SystemInformation {
+        os: env::consts::OS.into(),
+        arch: env::consts::ARCH.into(),
+
+        gleam: system_gleam_information(),
+        bun: system_bun_information(),
+        node: system_deno_information(),
+        deno: system_node_information(),
+        elixir: system_elixir_information(),
+        erlang: system_erlang_information(),
+    });
+
+    // Finally output the resulting system-information
+    write_path_or_stdout(out, information.as_str())
 }

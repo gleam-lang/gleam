@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2021 The Gleam contributors
 
 #![allow(clippy::unwrap_used)]
+use gleam_core::version::COMPILER_VERSION;
 use std::panic::PanicHookInfo;
 
 pub fn add_handler() {
@@ -54,7 +55,7 @@ variable set.
 ",
         location = location,
         message = message,
-        version = env!("CARGO_PKG_VERSION"),
+        version = COMPILER_VERSION,
         os = std::env::consts::OS,
     )
     .unwrap();
