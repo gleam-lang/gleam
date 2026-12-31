@@ -1032,50 +1032,59 @@ impl Environment<'_> {
 
     /// Suggest modules to import or use, for an unknown module
     pub fn suggest_modules(&self, module: &str, imported: Imported) -> Vec<ModuleSuggestion> {
-        let mut suggestions = self
-            .importable_modules
-            .iter()
-            .filter_map(|(importable, module_info)| {
-                if module_info.is_internal && module_info.package != self.current_package {
-                    return None;
-                }
-
-                match &imported {
-                    // Don't suggest importing modules if they are already imported
-                    _ if self
-                        .imported_modules
-                        .contains_key(importable.split('/').next_back().unwrap_or(importable)) =>
-                    {
-                        None
-                    }
-                    Imported::Type(name) if module_info.get_public_type(name).is_some() => {
-                        Some(ModuleSuggestion::Importable(importable.clone()))
-                    }
-                    Imported::Value(name) if module_info.get_public_value(name).is_some() => {
-                        Some(ModuleSuggestion::Importable(importable.clone()))
-                    }
-                    Imported::Module | Imported::Type(_) | Imported::Value(_) => None,
-                }
-            })
-            .collect_vec();
-
-        suggestions.extend(
-            self.imported_modules
-                .keys()
-                .map(|module| ModuleSuggestion::Imported(module.clone())),
-        );
-
         let threshold = std::cmp::max(module.chars().count() / 3, 1);
 
-        // Filter and sort options based on edit distance.
-        suggestions
-            .into_iter()
-            .sorted()
-            .filter_map(|suggestion| {
-                edit_distance(module, suggestion.last_name_component(), threshold)
-                    .map(|distance| (suggestion, distance))
+        let importable_suggestions =
+            self.importable_modules
+                .iter()
+                .filter_map(|(importable, module_info)| {
+                    if module_info.is_internal && module_info.package != self.current_package {
+                        return None;
+                    }
+
+                    let suggestion = match &imported {
+                        // This lookup uses the full module path, rather than its local
+                        // name, so it also detects modules imported with an alias.
+                        _ if self.names.is_module_imported(importable) => None,
+                        Imported::Type(name) if module_info.get_public_type(name).is_some() => {
+                            Some(ModuleSuggestion::Importable(importable.clone()))
+                        }
+                        Imported::Value(name) if module_info.get_public_value(name).is_some() => {
+                            Some(ModuleSuggestion::Importable(importable.clone()))
+                        }
+                        Imported::Module | Imported::Type(_) | Imported::Value(_) => None,
+                    }?;
+
+                    edit_distance(module, suggestion.last_name_component(), threshold)
+                        .map(|distance| (suggestion, distance))
+                });
+
+        let imported_suggestions =
+            self.imported_modules
+                .iter()
+                .filter_map(|(local_name, (_, imported_module))| {
+                    let default_name = imported_module
+                        .name
+                        .split('/')
+                        .next_back()
+                        .unwrap_or(&imported_module.name);
+
+                    // Match either the name used in the import or the module's default
+                    // name, but always suggest the local name that is valid in this scope.
+                    let distance = [local_name.as_str(), default_name]
+                        .into_iter()
+                        .filter_map(|name| edit_distance(module, name, threshold))
+                        .min()?;
+
+                    Some((ModuleSuggestion::Imported(local_name.clone()), distance))
+                });
+
+        // Filter and sort options based on edit distance, then name.
+        importable_suggestions
+            .chain(imported_suggestions)
+            .sorted_by(|(a, a_distance), (b, b_distance)| {
+                a_distance.cmp(b_distance).then_with(|| a.cmp(b))
             })
-            .sorted_by_key(|&(_, distance)| distance)
             .map(|(suggestion, _)| suggestion)
             .collect()
     }
