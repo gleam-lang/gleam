@@ -9,7 +9,7 @@ expression: "./cases/variable_or_module"
 <.cache binary>
 
 //// variable_or_module/_gleam_artefacts/main.cache_meta
-<68 byte binary>
+<77 byte binary>
 
 //// variable_or_module/_gleam_artefacts/power.abstr
 <743 byte binary>
@@ -18,7 +18,7 @@ expression: "./cases/variable_or_module"
 <.cache binary>
 
 //// variable_or_module/_gleam_artefacts/power.cache_meta
-<36 byte binary>
+<45 byte binary>
 
 //// variable_or_module/ebin/importy.app
 {application, importy, [

@@ -9,7 +9,7 @@ expression: "./cases/erlang_nested"
 <.cache binary>
 
 //// erlang_nested/_gleam_artefacts/one@two.cache_meta
-<31 byte binary>
+<40 byte binary>
 
 //// erlang_nested/ebin/importy.app
 {application, importy, [
