@@ -1197,6 +1197,7 @@ where
                 Some((start, Token::DiscardName { .. }, end)) => ParseError {
                     error: Box::new(ParseErrorType::IncorrectName {
                         kind: IncorrectNamePosition::Variable,
+                        discard: true,
                     }),
                     location: SrcSpan { start, end },
                 },
@@ -1781,6 +1782,7 @@ where
                         Some((start, Token::DiscardName { .. }, end)) => parse_error(
                             ParseErrorType::IncorrectName {
                                 kind: IncorrectNamePosition::Variable,
+                                discard: true,
                             },
                             SrcSpan { start, end },
                         ),
@@ -2005,10 +2007,11 @@ where
                             };
                         }
 
-                        Some((start, _, end)) => {
+                        Some((start, token, end)) => {
                             return parse_error(
                                 ParseErrorType::IncorrectName {
                                     kind: IncorrectNamePosition::Variable,
+                                    discard: matches!(token, Token::DiscardName { .. }),
                                 },
                                 SrcSpan { start, end },
                             );
@@ -4301,7 +4304,10 @@ functions are declared separately from types.";
         match token {
             AssignName::Variable(name) => Ok((start, name, end)),
             AssignName::Discard(_) => parse_error(
-                ParseErrorType::IncorrectName { kind },
+                ParseErrorType::IncorrectName {
+                    kind,
+                    discard: true,
+                },
                 SrcSpan { start, end },
             ),
         }
@@ -4316,6 +4322,7 @@ functions are declared separately from types.";
                 Token::UpName { .. } => parse_error(
                     ParseErrorType::IncorrectName {
                         kind: IncorrectNamePosition::Variable,
+                        discard: false,
                     },
                     SrcSpan { start, end },
                 ),

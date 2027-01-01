@@ -19,7 +19,7 @@ warning: Unused variable
 4 │     [x, y] | [0, x, y] | [1, 1 as x, 2 as y] -> y
   │      ^ This variable is never used
 
-Hint: You can ignore it with an underscore: `_x`.
+Hint: You can discard it with an underscore: `_x`.
 
 warning: Unused variable
   ┌─ /src/warning/wrn.gleam:4:18
@@ -27,7 +27,7 @@ warning: Unused variable
 4 │     [x, y] | [0, x, y] | [1, 1 as x, 2 as y] -> y
   │                  ^ This variable is never used
 
-Hint: You can ignore it with an underscore: `_x`.
+Hint: You can discard it with an underscore: `_x`.
 
 warning: Unused variable
   ┌─ /src/warning/wrn.gleam:4:35

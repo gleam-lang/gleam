@@ -105,6 +105,8 @@ pub enum ParseErrorType {
     IncorrectName {
         // Where we found the incorrect name.
         kind: IncorrectNamePosition,
+        /// If the name starts with `_`.
+        discard: bool,
     },
     IncorrectUpName,        // Name or DiscardName used when UpName was expected
     InvalidBitArraySegment, // <<7:hello>> `hello` is an invalid BitArray segment
@@ -321,7 +323,7 @@ tuples are created with `#(` and `)`."
                 extra_labels: vec![],
             },
 
-            ParseErrorType::IncorrectName { kind } => {
+            ParseErrorType::IncorrectName { kind, discard } => {
                 let subject = match kind {
                     IncorrectNamePosition::AsPattern => "A name after `as`",
                     IncorrectNamePosition::Module => "A module name",
@@ -336,7 +338,7 @@ tuples are created with `#(` and `)`."
                         "{subject} must start with a lowercase letter, and can \
 contain a-z, 0-9, or _.",
                     ),
-                    hint: None,
+                    hint: discard.then_some("Discarded variables cannot be used.".into()),
                     label_text: "I'm expecting a lowercase name here".into(),
                     extra_labels: vec![],
                 }

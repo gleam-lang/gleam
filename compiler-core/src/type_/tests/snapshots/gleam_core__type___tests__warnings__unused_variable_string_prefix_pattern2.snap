@@ -17,4 +17,4 @@ warning: Unused variable
 3 │   let assert "hello" as hello <> rest = "hello, world"
   │                                  ^^^^ This variable is never used
 
-Hint: You can ignore it with an underscore: `_rest`.
+Hint: You can discard it with an underscore: `_rest`.

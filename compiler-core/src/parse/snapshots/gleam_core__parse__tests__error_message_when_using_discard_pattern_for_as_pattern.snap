@@ -18,3 +18,5 @@ error: Syntax error
 
 A name after `as` must start with a lowercase letter, and can contain a-z,
 0-9, or _.
+
+Hint: Discarded variables cannot be used.
