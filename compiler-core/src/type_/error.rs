@@ -912,10 +912,10 @@ impl VariableOrigin {
     pub fn how_to_ignore(&self) -> Option<String> {
         match &self.syntax {
             VariableSyntax::Variable(name) => {
-                Some(format!("You can ignore it with an underscore: `_{name}`."))
+                Some(format!("You can discard it with an underscore: `_{name}`."))
             }
             VariableSyntax::LabelShorthand(label) => Some(format!(
-                "You can ignore it with an underscore: `{label}: _`."
+                "You can discard it with an underscore: `{label}: _`."
             )),
             VariableSyntax::AssignmentPattern { .. } => {
                 Some("You can safely remove it.".to_string())

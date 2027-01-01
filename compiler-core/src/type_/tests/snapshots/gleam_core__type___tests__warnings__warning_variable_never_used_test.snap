@@ -14,4 +14,4 @@ warning: Unused variable
 3 │ pub fn main() { let five = wibble() }
   │                     ^^^^ This variable is never used
 
-Hint: You can ignore it with an underscore: `_five`.
+Hint: You can discard it with an underscore: `_five`.

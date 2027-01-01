@@ -21,4 +21,4 @@ warning: Unused variable
 2 │ fn main() { let five = 5 }
   │                 ^^^^ This variable is never used
 
-Hint: You can ignore it with an underscore: `_five`.
+Hint: You can discard it with an underscore: `_five`.

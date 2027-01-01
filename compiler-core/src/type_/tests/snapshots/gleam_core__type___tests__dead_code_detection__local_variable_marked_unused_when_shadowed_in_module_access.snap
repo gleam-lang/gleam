@@ -26,4 +26,4 @@ warning: Unused variable
 5 │   let wibble = 10
   │       ^^^^^^ This variable is never used
 
-Hint: You can ignore it with an underscore: `_wibble`.
+Hint: You can discard it with an underscore: `_wibble`.
