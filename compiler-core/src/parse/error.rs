@@ -540,7 +540,7 @@ utf16_codepoint, utf32_codepoint, signed, unsigned, big, little, native, size, u
                     Token::CommentDoc { .. } => "a comment".to_string(),
                     Token::DiscardName { .. } => "a discard name".to_string(),
                     Token::Name { .. } | Token::UpName { .. } => "a name".to_string(),
-                    Token::UnsupportedOperator { value, .. } => value.to_string(),
+                    Token::UnsupportedOperator { .. } => "an unsupported operator".to_string(),
                     _ if token.is_reserved_word() => format!("the keyword {token}"),
                     Token::LeftParen
                     | Token::RightParen

@@ -15,11 +15,13 @@ error: Syntax error
   │        ^^ Unknown operator
 
 Gleam is an immutable language and does not have any operators that
-change the value of an existing variable. You might want to create a
-new variable with the same name as the previous one:
+change the value of an existing variable.
 
-   let wibble = 10
-   let blobby = wibble
-   let wibble = wibble + 20
-   assert wibble == 30
-   assert blobby == 10
+Hint: You might want to create a new variable with the name name as the
+previous one:
+
+    let wibble = 30
+    let blobby = wibble
+    let wibble = wibble * 3
+    assert wibble == 90
+    assert blobby == 30

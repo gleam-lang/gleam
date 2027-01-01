@@ -15,12 +15,7 @@ error: Syntax error
 3 │ wobble ++ wibble
   │        ^^ Unknown operator
 
-Gleam is an immutable language and does not have any operators that
-change the value of an existing variable. You might want to create a
-new variable with the same name as the previous one:
+Gleam does not support `++` operator for string/list concatenation.
 
-   let wibble = 10
-   let blobby = wibble
-   let wibble = wibble + 20
-   assert wibble == 30
-   assert blobby == 10
+Hint: use `<>` operator for strings or `append` function from a respective
+module.

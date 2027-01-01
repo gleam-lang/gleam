@@ -233,8 +233,7 @@ impl<'a> Lexer<'a> {
                         self.emit((
                             token_start,
                             Token::UnsupportedOperator {
-                                value: "+=".into(),
-                                error_value: UnsupportedOperatorKind::Procedural,
+                                error: UnsupportedOperatorKind::AddAssign,
                             },
                             token_end,
                         ));
@@ -245,8 +244,7 @@ impl<'a> Lexer<'a> {
                         self.emit((
                             token_start,
                             Token::UnsupportedOperator {
-                                value: "++".into(),
-                                error_value: UnsupportedOperatorKind::PlusPlus,
+                                error: UnsupportedOperatorKind::Increment,
                             },
                             token_end,
                         ));
@@ -272,8 +270,7 @@ impl<'a> Lexer<'a> {
                         self.emit((
                             token_start,
                             Token::UnsupportedOperator {
-                                value: "*=".into(),
-                                error_value: UnsupportedOperatorKind::Procedural,
+                                error: UnsupportedOperatorKind::MulAssign,
                             },
                             token_end,
                         ));
@@ -284,8 +281,7 @@ impl<'a> Lexer<'a> {
                         self.emit((
                             token_start,
                             Token::UnsupportedOperator {
-                                value: "**".into(),
-                                error_value: UnsupportedOperatorKind::MultiplyMultiply,
+                                error: UnsupportedOperatorKind::MultMult,
                             },
                             token_end,
                         ));
@@ -316,8 +312,7 @@ impl<'a> Lexer<'a> {
                         self.emit((
                             token_start,
                             Token::UnsupportedOperator {
-                                value: "/=".into(),
-                                error_value: UnsupportedOperatorKind::Procedural,
+                                error: UnsupportedOperatorKind::DivAssign,
                             },
                             token_end,
                         ));
@@ -338,8 +333,7 @@ impl<'a> Lexer<'a> {
                         self.emit((
                             token_start,
                             Token::UnsupportedOperator {
-                                value: "%=".into(),
-                                error_value: UnsupportedOperatorKind::Procedural,
+                                error: UnsupportedOperatorKind::ModAssign,
                             },
                             token_end,
                         ));
@@ -412,8 +406,7 @@ impl<'a> Lexer<'a> {
                         self.emit((
                             token_start,
                             Token::UnsupportedOperator {
-                                value: "-=".into(),
-                                error_value: UnsupportedOperatorKind::Procedural,
+                                error: UnsupportedOperatorKind::SubAssign,
                             },
                             token_end,
                         ));

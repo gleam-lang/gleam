@@ -284,25 +284,24 @@ where
         let parse_result = self.ensure_no_errors(parse_result)?;
         if let Some((start, token, end)) = self.next_token() {
             // there are still more tokens
-            return match token {
+            if let Token::UnsupportedOperator { error } = token {
                 // Prioritize `Unsupported operator` error over everything else
-                Token::UnsupportedOperator { error_value, .. } => parse_error(
-                    ParseErrorType::UnsupportedOperator { error: error_value },
+                return parse_error(
+                    ParseErrorType::UnsupportedOperator { error },
                     SrcSpan::new(start, end),
-                ),
-                _ => {
-                    let expected = vec!["An import, const, type, or function.".into()];
-                    parse_error(
-                        ParseErrorType::UnexpectedToken {
-                            token,
-                            expected,
-                            hint: None,
-                            missing_token: None,
-                        },
-                        SrcSpan { start, end },
-                    )
-                }
-            };
+                );
+            } else {
+                let expected = vec!["An import, const, type, or function.".into()];
+                return parse_error(
+                    ParseErrorType::UnexpectedToken {
+                        token,
+                        expected,
+                        hint: None,
+                        missing_token: None,
+                    },
+                    SrcSpan { start, end },
+                );
+            }
         }
         // no errors
         Ok(parse_result)
@@ -490,14 +489,23 @@ where
                 break;
             };
 
-            match t {
-                Token::UnsupportedOperator { error_value, .. } => {
-                    return parse_error(
-                        ParseErrorType::UnsupportedOperator { error: error_value },
-                        SrcSpan::new(op_s, op_e),
-                    );
-                }
-                _ => {}
+            if let Token::UnsupportedOperator { error } = t {
+                let error = match error {
+                    UnsupportedOperatorKind::Increment => {
+                        self.advance();
+                        if let Ok(None) = self.parse_expression_inner(false) {
+                            // Final expression => Postfix increment
+                            UnsupportedOperatorKind::Increment
+                        } else {
+                            UnsupportedOperatorKind::PlusPlus
+                        }
+                    }
+                    err => err,
+                };
+                return parse_error(
+                    ParseErrorType::UnsupportedOperator { error },
+                    SrcSpan::new(op_s, op_e),
+                );
             }
 
             expression_unit_context = if t == Token::Pipe {
@@ -906,18 +914,9 @@ where
             }
 
             // Turn list concatenation into a prefix increment operator
-            Some((
-                start,
-                Token::UnsupportedOperator {
-                    error_value: UnsupportedOperatorKind::PlusPlus,
-                    ..
-                },
-                end,
-            )) => {
+            Some((start, Token::UnsupportedOperator { error }, end)) => {
                 return parse_error(
-                    ParseErrorType::UnsupportedOperator {
-                        error: UnsupportedOperatorKind::Procedural,
-                    },
+                    ParseErrorType::UnsupportedOperator { error },
                     SrcSpan { start, end },
                 );
             }
@@ -1893,14 +1892,23 @@ where
                 break;
             };
 
-            match t {
-                Token::UnsupportedOperator { error_value, .. } => {
-                    return parse_error(
-                        ParseErrorType::UnsupportedOperator { error: error_value },
-                        SrcSpan::new(op_s, op_e),
-                    );
-                }
-                _ => {}
+            if let Token::UnsupportedOperator { error } = t {
+                let error = match error {
+                    UnsupportedOperatorKind::Increment => {
+                        self.advance();
+                        if let Ok(None) = self.parse_clause_guard_inner() {
+                            // Final expression => Postfix increment
+                            UnsupportedOperatorKind::Increment
+                        } else {
+                            UnsupportedOperatorKind::PlusPlus
+                        }
+                    }
+                    err => err,
+                };
+                return parse_error(
+                    ParseErrorType::UnsupportedOperator { error },
+                    SrcSpan::new(op_s, op_e),
+                );
             }
 
             // Is Op
@@ -3504,25 +3512,33 @@ where
                 break;
             };
 
-            match operator {
-                Token::Pipe => {
-                    return parse_error(
-                        ParseErrorType::UnexpectedToken {
-                            token: operator,
-                            expected: vec!["<>".into(), "A new definition".into()],
-                            hint: Some("Pipelines are not allowed in constants".into()),
-                            missing_token: None,
-                        },
-                        SrcSpan::new(operator_start, operator_end),
-                    );
-                }
-                Token::UnsupportedOperator { error_value, .. } => {
-                    return parse_error(
-                        ParseErrorType::UnsupportedOperator { error: error_value },
-                        SrcSpan::new(operator_start, operator_end),
-                    );
-                }
-                _ => {}
+            if let Token::Pipe = operator {
+                return parse_error(
+                    ParseErrorType::UnexpectedToken {
+                        token: operator,
+                        expected: vec!["<>".into(), "A new definition".into()],
+                        hint: Some("Pipelines are not allowed in constants".into()),
+                        missing_token: None,
+                    },
+                    SrcSpan::new(operator_start, operator_end),
+                );
+            } else if let Token::UnsupportedOperator { error } = operator {
+                let error = match error {
+                    UnsupportedOperatorKind::Increment => {
+                        self.advance();
+                        if let Ok(None) = self.parse_const_value() {
+                            // Final expression => Postfix increment
+                            UnsupportedOperatorKind::Increment
+                        } else {
+                            UnsupportedOperatorKind::PlusPlus
+                        }
+                    }
+                    err => err,
+                };
+                return parse_error(
+                    ParseErrorType::UnsupportedOperator { error },
+                    SrcSpan::new(operator_start, operator_end),
+                );
             }
 
             // Is Op
@@ -4451,8 +4467,8 @@ functions are declared separately from types.";
                 | Token::Type
                 | Token::Use => parse_error(ParseErrorType::ExpectedName, SrcSpan { start, end }),
                 // Special case: unsupported operator
-                Token::UnsupportedOperator { error_value, .. } => parse_error(
-                    ParseErrorType::UnsupportedOperator { error: error_value },
+                Token::UnsupportedOperator { error } => parse_error(
+                    ParseErrorType::UnsupportedOperator { error },
                     SrcSpan::new(start, end),
                 ),
             },
@@ -4542,8 +4558,8 @@ functions are declared separately from types.";
                 | Token::Type
                 | Token::Use => parse_error(ParseErrorType::ExpectedUpName, SrcSpan { start, end }),
                 // Special case: unsupported operator
-                Token::UnsupportedOperator { error_value, .. } => parse_error(
-                    ParseErrorType::UnsupportedOperator { error: error_value },
+                Token::UnsupportedOperator { error } => parse_error(
+                    ParseErrorType::UnsupportedOperator { error },
                     SrcSpan::new(start, end),
                 ),
             },
@@ -5121,6 +5137,8 @@ fn handle_operator<A>(
 fn precedence(t: &Token) -> Option<u8> {
     if t == &Token::Pipe {
         return Some(6);
+    } else if let Token::UnsupportedOperator { .. } = t {
+        return Some(u8::MAX);
     }
     token_to_binop(t).map(|op| op.precedence())
 }
