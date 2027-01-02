@@ -1,5 +1,6 @@
 ---
 source: compiler-core/src/parse/tests.rs
+assertion_line: 359
 expression: "let wobble: Int = 32\nwobble += 1"
 ---
 ----- SOURCE CODE
@@ -14,11 +15,13 @@ error: Syntax error
   │        ^^ Unknown operator
 
 Gleam is an immutable language and does not have any operators that
-change the value of an existing variable. You might want to create a
-new variable with the same name as the previous one:
+change the value of an existing variable.
 
-    let wibble = 10
+Hint: You might want to create a new variable with the name name as the
+previous one:
+
+    let wibble = 30
     let blobby = wibble
-    let wibble = wibble + 20
-    assert wibble == 30
-    assert blobby == 10
+    let wibble = wibble + 10
+    assert wibble == 40
+    assert blobby == 30

@@ -1,0 +1,19 @@
+---
+source: compiler-core/src/parse/tests.rs
+assertion_line: 425
+expression: "let wobble: Int = 32\nwobble ** 2"
+---
+----- SOURCE CODE
+let wobble: Int = 32
+wobble ** 2
+
+----- ERROR
+error: Syntax error
+  ┌─ /src/parse/error.gleam:2:8
+  │
+2 │ wobble ** 2
+  │        ^^ Unknown operator
+
+Gleam does not support `**` operator for exponentiation.
+
+Hint: use `power` function from a respective module.

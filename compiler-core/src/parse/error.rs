@@ -4,7 +4,7 @@
 use crate::ast::{RecordConstructorArg, TypeAst};
 use crate::diagnostic::{ExtraLabel, Label};
 use crate::error::{wrap, wrap_format};
-use crate::parse::Token;
+use crate::parse::{Token, UnsupportedOperatorKind};
 use ecow::EcoString;
 use itertools::Itertools;
 use src_span::SrcSpan;
@@ -48,9 +48,6 @@ pub enum LexicalErrorType {
     },
     InvalidTripleEqual,
     MergeConflictIndicator,
-    /// Operators that commonly exist in procedural language, but do
-    /// not exist in Gleam. e.g. `++`, `-=`, `/=`, `%=`, `+=`, `*=`
-    UnsupportedProceduralOperator,
     /// A character was encountered that visually looks like a correct
     /// character, but in reality it's some other unicode characters.
     /// For example, a non-breaking-space instead of a regular space.
@@ -113,6 +110,9 @@ pub enum ParseErrorType {
     InvalidTupleAccess,     // only positive int literals for tuple access
     LexError {
         error: LexicalError,
+    },
+    UnsupportedOperator {
+        error: UnsupportedOperatorKind,
     },
     NestedBitArrayPattern,        // <<<<1>>, 2>>, <<1>> is not allowed in there
     NoLetBinding, // Bindings and rebinds always require let and must always bind to a value.
@@ -214,6 +214,66 @@ pub(crate) struct ParseErrorDetails {
     pub label_text: EcoString,
     pub extra_labels: Vec<ExtraLabel>,
     pub hint: Option<String>,
+}
+
+impl UnsupportedOperatorKind {
+    fn to_hint(self) -> Option<String> {
+        fn procedural_asignment_alternative(
+            operator: char,
+            x: i8,
+            f: fn(i8, i8) -> i8,
+        ) -> Option<String> {
+            const WIBBLE: i8 = 30;
+            Some(format!(
+                "You might want to create a new variable with the name name as the previous one:
+
+    let wibble = {WIBBLE}
+    let blobby = wibble
+    let wibble = wibble {operator} {x}
+    assert wibble == {new_wibble}
+    assert blobby == {WIBBLE}
+",
+                new_wibble = f(WIBBLE, x)
+            ))
+        }
+        match self {
+            Self::AddAssign => procedural_asignment_alternative('+', 10, |x, y| x + y),
+            Self::SubAssign => procedural_asignment_alternative('-', 10, |x, y| x - y),
+            Self::MulAssign => procedural_asignment_alternative('*', 3, |x, y| x * y),
+            Self::DivAssign => procedural_asignment_alternative('/', 7, |x, y| x / y),
+            Self::ModAssign => procedural_asignment_alternative('%', 7, |x, y| x % y),
+            Self::Increment => procedural_asignment_alternative('+', 1, |x, y| x + y),
+            Self::PlusPlus => None,
+            Self::MultMult => Some("use `power` function from a respective module.".into()),
+        }
+    }
+
+    pub fn to_parse_error_info(&self) -> (Option<String>, String) {
+        let hint = self.to_hint();
+        match self {
+            Self::AddAssign
+            | Self::SubAssign
+            | Self::MulAssign
+            | Self::DivAssign
+            | Self::ModAssign
+            | Self::Increment => (
+                hint,
+                [
+                    "Gleam is an immutable language and does not have any operators that",
+                    "change the value of an existing variable.",
+                ]
+                .join("\n"),
+            ),
+            Self::PlusPlus => (
+                hint,
+                "Gleam does not support `++` operator for string/list concatenation.".into(),
+            ),
+            Self::MultMult => (
+                hint,
+                "Gleam does not support `**` operator for exponentiation.".into(),
+            ),
+        }
+    }
 }
 
 impl ParseErrorType {
@@ -399,6 +459,17 @@ utf16_codepoint, utf32_codepoint, signed, unsigned, big, little, native, size, u
                 }
             }
 
+            ParseErrorType::UnsupportedOperator { error: op_err } => {
+                let label_text = "Unknown operator".into();
+                let (hint, text) = op_err.to_parse_error_info();
+                ParseErrorDetails {
+                    text,
+                    hint,
+                    label_text,
+                    extra_labels: vec![],
+                }
+            }
+
             ParseErrorType::NestedBitArrayPattern => ParseErrorDetails {
                 text: "".into(),
                 hint: None,
@@ -529,6 +600,7 @@ utf16_codepoint, utf32_codepoint, signed, unsigned, big, little, native, size, u
                     Token::CommentDoc { .. } => "a comment".to_string(),
                     Token::DiscardName { .. } => "a discard name".to_string(),
                     Token::Name { .. } | Token::UpName { .. } => "a name".to_string(),
+                    Token::UnsupportedOperator { .. } => "an unsupported operator".to_string(),
                     _ if token.is_reserved_word() => format!("the keyword {token}"),
                     Token::LeftParen
                     | Token::RightParen
@@ -1009,22 +1081,6 @@ and the chunk section is the checked-out code which is being rebased.
 More information can be found in the official git documentation:
 https://git-scm.com/book/en/v2/Git-Tools-Advanced-Merging#_checking_out_conflicts"
                         .into(),
-                ],
-            ),
-            LexicalErrorType::UnsupportedProceduralOperator => (
-                "Unknown operator",
-                vec![
-                    "Gleam is an immutable language and does not have any operators that
-change the value of an existing variable. You might want to create a
-new variable with the same name as the previous one:
-
-    let wibble = 10
-    let blobby = wibble
-    let wibble = wibble + 20
-    assert wibble == 30
-    assert blobby == 10
-"
-                    .into(),
                 ],
             ),
             LexicalErrorType::VisuallySimilarInvalidCharacter { name, correct } => (

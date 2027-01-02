@@ -363,14 +363,6 @@ wobble += 1"
 }
 
 #[test]
-fn invalid_assignment_shorthand_plus_plus() {
-    assert_error!(
-        "let wobble: Int = 32
-wobble++"
-    );
-}
-
-#[test]
 fn invalid_assignment_shorthand_minus_equals() {
     assert_error!(
         "let wobble: Int = 32
@@ -399,6 +391,39 @@ fn invalid_assignment_shorthand_modulo_equals() {
     assert_error!(
         "let wobble: Int = 32
 wobble %= 1"
+    );
+}
+
+#[test]
+fn invalid_postfix_increment_operator_plus_plus() {
+    assert_error!(
+        "let wobble: Int = 32
+wobble++"
+    );
+}
+
+#[test]
+fn invalid_prefix_increment_operator_plus_plus() {
+    assert_error!(
+        "let wibble: Int = 32
+let wobble: Int = ++wibble"
+    );
+}
+
+#[test]
+fn invalid_concatenation_operator_plus_plus() {
+    assert_error!(
+        "let wobble: List(Int) = [32]
+let wibble: List(Int) = [123]
+wobble ++ wibble"
+    );
+}
+
+#[test]
+fn invalid_power_operator_plus_plus() {
+    assert_error!(
+        "let wobble: Int = 32
+wobble ** 2"
     );
 }
 

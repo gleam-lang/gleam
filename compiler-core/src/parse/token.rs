@@ -8,6 +8,32 @@ use ecow::EcoString;
 
 use crate::parse::LiteralFloatValue;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnsupportedOperatorKind {
+    AddAssign, // `+=`
+    SubAssign, // `-=`
+    MulAssign, // `*=`
+    DivAssign, // `/=`
+    ModAssign, // `%=`
+    Increment, // postfix/prefix `++`
+    PlusPlus,  // `++` is often used either as increment or concatenation operator
+    MultMult,  // `**` is often used as power operator
+}
+
+impl UnsupportedOperatorKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::AddAssign => "+=",
+            Self::SubAssign => "-=",
+            Self::MulAssign => "*=",
+            Self::DivAssign => "/=",
+            Self::ModAssign => "%=",
+            Self::Increment | Self::PlusPlus => "++",
+            Self::MultMult => "**",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Token {
     Name {
@@ -108,6 +134,10 @@ pub enum Token {
     Todo,
     Type,
     Use,
+    // These tokens are used only for diagnostics
+    UnsupportedOperator {
+        error: UnsupportedOperatorKind,
+    },
 }
 
 impl Token {
@@ -141,6 +171,7 @@ impl Token {
             | Self::Float { .. }
             | Self::String { .. }
             | Self::CommentDoc { .. }
+            | Self::UnsupportedOperator { .. }
             | Self::LeftParen
             | Self::RightParen
             | Self::LeftSquare
@@ -222,6 +253,7 @@ impl Token {
             | Token::Float { .. }
             | Token::String { .. }
             | Token::CommentDoc { .. }
+            | Token::UnsupportedOperator { .. }
             | Token::LeftParen
             | Token::RightParen
             | Token::LeftSquare
@@ -356,6 +388,7 @@ impl fmt::Display for Token {
             Token::Use => "use",
             Token::Vbar => "|",
             Token::VbarVbar => "||",
+            Token::UnsupportedOperator { error } => error.as_str(),
         };
         write!(f, "`{s}`")
     }

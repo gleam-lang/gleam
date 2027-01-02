@@ -92,7 +92,7 @@ use std::cmp::Ordering;
 use std::collections::{HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
-pub use token::Token;
+pub use token::{Token, UnsupportedOperatorKind};
 use vec1::{Vec1, vec1};
 
 #[cfg(test)]
@@ -284,16 +284,24 @@ where
         let parse_result = self.ensure_no_errors(parse_result)?;
         if let Some((start, token, end)) = self.next_token() {
             // there are still more tokens
-            let expected = vec!["An import, const, type, or function.".into()];
-            return parse_error(
-                ParseErrorType::UnexpectedToken {
-                    token,
-                    expected,
-                    hint: None,
-                    missing_token: None,
-                },
-                SrcSpan { start, end },
-            );
+            if let Token::UnsupportedOperator { error } = token {
+                // Prioritize `Unsupported operator` error over everything else
+                return parse_error(
+                    ParseErrorType::UnsupportedOperator { error },
+                    SrcSpan::new(start, end),
+                );
+            } else {
+                let expected = vec!["An import, const, type, or function.".into()];
+                return parse_error(
+                    ParseErrorType::UnexpectedToken {
+                        token,
+                        expected,
+                        hint: None,
+                        missing_token: None,
+                    },
+                    SrcSpan { start, end },
+                );
+            }
         }
         // no errors
         Ok(parse_result)
@@ -480,6 +488,24 @@ where
                 self.token0 = Some((op_s, t, op_e));
                 break;
             };
+
+            if let Token::UnsupportedOperator { error } = t {
+                let error = if let UnsupportedOperatorKind::Increment = error {
+                    self.advance();
+                    if let Ok(None) = self.parse_expression_inner(false) {
+                        // Final expression => Postfix increment
+                        UnsupportedOperatorKind::Increment
+                    } else {
+                        UnsupportedOperatorKind::PlusPlus
+                    }
+                } else {
+                    error
+                };
+                return parse_error(
+                    ParseErrorType::UnsupportedOperator { error },
+                    SrcSpan::new(op_s, op_e),
+                );
+            }
 
             expression_unit_context = if t == Token::Pipe {
                 ExpressionUnitContext::FollowingPipe
@@ -884,6 +910,14 @@ where
                         );
                     }
                 }
+            }
+
+            // Turn list concatenation into a prefix increment operator
+            Some((start, Token::UnsupportedOperator { error }, end)) => {
+                return parse_error(
+                    ParseErrorType::UnsupportedOperator { error },
+                    SrcSpan { start, end },
+                );
             }
 
             t0 => {
@@ -1856,6 +1890,24 @@ where
                 self.token0 = Some((op_s, t, op_e));
                 break;
             };
+
+            if let Token::UnsupportedOperator { error } = t {
+                let error = if let UnsupportedOperatorKind::Increment = error {
+                    self.advance();
+                    if let Ok(None) = self.parse_clause_guard_inner() {
+                        // Final expression => Postfix increment
+                        UnsupportedOperatorKind::Increment
+                    } else {
+                        UnsupportedOperatorKind::PlusPlus
+                    }
+                } else {
+                    error
+                };
+                return parse_error(
+                    ParseErrorType::UnsupportedOperator { error },
+                    SrcSpan::new(op_s, op_e),
+                );
+            }
 
             // Is Op
             self.advance();
@@ -3458,7 +3510,7 @@ where
                 break;
             };
 
-            if operator == Token::Pipe {
+            if let Token::Pipe = operator {
                 return parse_error(
                     ParseErrorType::UnexpectedToken {
                         token: operator,
@@ -3466,6 +3518,22 @@ where
                         hint: Some("Pipelines are not allowed in constants".into()),
                         missing_token: None,
                     },
+                    SrcSpan::new(operator_start, operator_end),
+                );
+            } else if let Token::UnsupportedOperator { error } = operator {
+                let error = if let UnsupportedOperatorKind::Increment = error {
+                    self.advance();
+                    if let Ok(None) = self.parse_const_value() {
+                        // Final expression => Postfix increment
+                        UnsupportedOperatorKind::Increment
+                    } else {
+                        UnsupportedOperatorKind::PlusPlus
+                    }
+                } else {
+                    error
+                };
+                return parse_error(
+                    ParseErrorType::UnsupportedOperator { error },
                     SrcSpan::new(operator_start, operator_end),
                 );
             }
@@ -4395,6 +4463,10 @@ functions are declared separately from types.";
                 | Token::Todo
                 | Token::Type
                 | Token::Use => parse_error(ParseErrorType::ExpectedName, SrcSpan { start, end }),
+                Token::UnsupportedOperator { error } => parse_error(
+                    ParseErrorType::UnsupportedOperator { error },
+                    SrcSpan::new(start, end),
+                ),
             },
             None => parse_error(ParseErrorType::UnexpectedEof, SrcSpan { start: 0, end: 0 }),
         }
@@ -4481,6 +4553,10 @@ functions are declared separately from types.";
                 | Token::Todo
                 | Token::Type
                 | Token::Use => parse_error(ParseErrorType::ExpectedUpName, SrcSpan { start, end }),
+                Token::UnsupportedOperator { error } => parse_error(
+                    ParseErrorType::UnsupportedOperator { error },
+                    SrcSpan::new(start, end),
+                ),
             },
             None => parse_error(ParseErrorType::UnexpectedEof, SrcSpan { start: 0, end: 0 }),
         }
@@ -5056,6 +5132,8 @@ fn handle_operator<A>(
 fn precedence(t: &Token) -> Option<u8> {
     if t == &Token::Pipe {
         return Some(6);
+    } else if let Token::UnsupportedOperator { .. } = t {
+        return Some(u8::MAX);
     }
     token_to_binop(t).map(|op| op.precedence())
 }
@@ -5091,6 +5169,7 @@ fn token_to_binop(t: &Token) -> Option<BinOp> {
         | Token::Float { .. }
         | Token::String { .. }
         | Token::CommentDoc { .. }
+        | Token::UnsupportedOperator { .. }
         | Token::LeftParen
         | Token::RightParen
         | Token::LeftSquare
@@ -5154,6 +5233,7 @@ fn token_to_bit_array_size_operator(t: &Token) -> Option<IntOperator> {
         | Token::Float { .. }
         | Token::String { .. }
         | Token::CommentDoc { .. }
+        | Token::UnsupportedOperator { .. }
         | Token::LeftParen
         | Token::RightParen
         | Token::LeftSquare
