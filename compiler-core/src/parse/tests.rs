@@ -404,19 +404,9 @@ wobble++"
 
 #[test]
 fn invalid_prefix_increment_operator_plus_plus() {
-    // We need `{}` here to differentiate
-    // ```gleam
-    // let wobble: Int = { 32
-    // ++wobble }
-    // ```
-    // from
-    // ```gleam
-    // let wobble: Int = { 32 }
-    // { ++wobble }
-    // ```
     assert_error!(
-        "let wobble: Int = 32
-{ ++wobble }"
+        "let wibble: Int = 32
+let wobble: Int = ++wibble"
     );
 }
 

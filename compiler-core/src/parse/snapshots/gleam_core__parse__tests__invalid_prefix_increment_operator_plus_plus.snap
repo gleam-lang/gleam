@@ -1,18 +1,18 @@
 ---
 source: compiler-core/src/parse/tests.rs
-assertion_line: 417
-expression: "let wobble: Int = 32\n{ ++wobble }"
+assertion_line: 407
+expression: "let wibble: Int = 32\nlet wobble: Int = ++wibble"
 ---
 ----- SOURCE CODE
-let wobble: Int = 32
-{ ++wobble }
+let wibble: Int = 32
+let wobble: Int = ++wibble
 
 ----- ERROR
 error: Syntax error
-  ┌─ /src/parse/error.gleam:2:3
+  ┌─ /src/parse/error.gleam:2:19
   │
-2 │ { ++wobble }
-  │   ^^ Unknown operator
+2 │ let wobble: Int = ++wibble
+  │                   ^^ Unknown operator
 
 Gleam is an immutable language and does not have any operators that
 change the value of an existing variable.

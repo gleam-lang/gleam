@@ -16,6 +16,3 @@ error: Syntax error
   │        ^^ Unknown operator
 
 Gleam does not support `++` operator for string/list concatenation.
-
-Hint: use `<>` operator for strings or `append` function from a respective
-module.

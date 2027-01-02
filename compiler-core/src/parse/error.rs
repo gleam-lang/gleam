@@ -216,6 +216,66 @@ pub(crate) struct ParseErrorDetails {
     pub hint: Option<String>,
 }
 
+impl UnsupportedOperatorKind {
+    fn to_hint(self) -> Option<String> {
+        fn procedural_asignment_alternative(
+            operator: char,
+            x: i8,
+            f: fn(i8, i8) -> i8,
+        ) -> Option<String> {
+            const WIBBLE: i8 = 30;
+            Some(format!(
+                "You might want to create a new variable with the name name as the previous one:
+
+    let wibble = {WIBBLE}
+    let blobby = wibble
+    let wibble = wibble {operator} {x}
+    assert wibble == {new_wibble}
+    assert blobby == {WIBBLE}
+",
+                new_wibble = f(WIBBLE, x)
+            ))
+        }
+        match self {
+            Self::AddAssign => procedural_asignment_alternative('+', 10, |x, y| x + y),
+            Self::SubAssign => procedural_asignment_alternative('-', 10, |x, y| x - y),
+            Self::MulAssign => procedural_asignment_alternative('*', 3, |x, y| x * y),
+            Self::DivAssign => procedural_asignment_alternative('/', 7, |x, y| x / y),
+            Self::ModAssign => procedural_asignment_alternative('%', 7, |x, y| x % y),
+            Self::Increment => procedural_asignment_alternative('+', 1, |x, y| x + y),
+            Self::PlusPlus => None,
+            Self::MultMult => Some("use `power` function from a respective module.".into()),
+        }
+    }
+
+    pub fn to_parse_error_info(&self) -> (Option<String>, String) {
+        let hint = self.to_hint();
+        match self {
+            Self::AddAssign
+            | Self::SubAssign
+            | Self::MulAssign
+            | Self::DivAssign
+            | Self::ModAssign
+            | Self::Increment => (
+                hint,
+                [
+                    "Gleam is an immutable language and does not have any operators that",
+                    "change the value of an existing variable.",
+                ]
+                .join("\n"),
+            ),
+            Self::PlusPlus => (
+                hint,
+                "Gleam does not support `++` operator for string/list concatenation.".into(),
+            ),
+            Self::MultMult => (
+                hint,
+                "Gleam does not support `**` operator for exponentiation.".into(),
+            ),
+        }
+    }
+}
+
 impl ParseErrorType {
     pub(crate) fn details(&self) -> ParseErrorDetails {
         match self {

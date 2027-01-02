@@ -490,17 +490,16 @@ where
             };
 
             if let Token::UnsupportedOperator { error } = t {
-                let error = match error {
-                    UnsupportedOperatorKind::Increment => {
-                        self.advance();
-                        if let Ok(None) = self.parse_expression_inner(false) {
-                            // Final expression => Postfix increment
-                            UnsupportedOperatorKind::Increment
-                        } else {
-                            UnsupportedOperatorKind::PlusPlus
-                        }
+                let error = if let UnsupportedOperatorKind::Increment = error {
+                    self.advance();
+                    if let Ok(None) = self.parse_expression_inner(false) {
+                        // Final expression => Postfix increment
+                        UnsupportedOperatorKind::Increment
+                    } else {
+                        UnsupportedOperatorKind::PlusPlus
                     }
-                    err => err,
+                } else {
+                    error
                 };
                 return parse_error(
                     ParseErrorType::UnsupportedOperator { error },
@@ -1893,17 +1892,16 @@ where
             };
 
             if let Token::UnsupportedOperator { error } = t {
-                let error = match error {
-                    UnsupportedOperatorKind::Increment => {
-                        self.advance();
-                        if let Ok(None) = self.parse_clause_guard_inner() {
-                            // Final expression => Postfix increment
-                            UnsupportedOperatorKind::Increment
-                        } else {
-                            UnsupportedOperatorKind::PlusPlus
-                        }
+                let error = if let UnsupportedOperatorKind::Increment = error {
+                    self.advance();
+                    if let Ok(None) = self.parse_clause_guard_inner() {
+                        // Final expression => Postfix increment
+                        UnsupportedOperatorKind::Increment
+                    } else {
+                        UnsupportedOperatorKind::PlusPlus
                     }
-                    err => err,
+                } else {
+                    error
                 };
                 return parse_error(
                     ParseErrorType::UnsupportedOperator { error },
@@ -3523,17 +3521,16 @@ where
                     SrcSpan::new(operator_start, operator_end),
                 );
             } else if let Token::UnsupportedOperator { error } = operator {
-                let error = match error {
-                    UnsupportedOperatorKind::Increment => {
-                        self.advance();
-                        if let Ok(None) = self.parse_const_value() {
-                            // Final expression => Postfix increment
-                            UnsupportedOperatorKind::Increment
-                        } else {
-                            UnsupportedOperatorKind::PlusPlus
-                        }
+                let error = if let UnsupportedOperatorKind::Increment = error {
+                    self.advance();
+                    if let Ok(None) = self.parse_const_value() {
+                        // Final expression => Postfix increment
+                        UnsupportedOperatorKind::Increment
+                    } else {
+                        UnsupportedOperatorKind::PlusPlus
                     }
-                    err => err,
+                } else {
+                    error
                 };
                 return parse_error(
                     ParseErrorType::UnsupportedOperator { error },
@@ -4466,7 +4463,6 @@ functions are declared separately from types.";
                 | Token::Todo
                 | Token::Type
                 | Token::Use => parse_error(ParseErrorType::ExpectedName, SrcSpan { start, end }),
-                // Special case: unsupported operator
                 Token::UnsupportedOperator { error } => parse_error(
                     ParseErrorType::UnsupportedOperator { error },
                     SrcSpan::new(start, end),
@@ -4557,7 +4553,6 @@ functions are declared separately from types.";
                 | Token::Todo
                 | Token::Type
                 | Token::Use => parse_error(ParseErrorType::ExpectedUpName, SrcSpan { start, end }),
-                // Special case: unsupported operator
                 Token::UnsupportedOperator { error } => parse_error(
                     ParseErrorType::UnsupportedOperator { error },
                     SrcSpan::new(start, end),
